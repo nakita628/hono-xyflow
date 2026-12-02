@@ -1,0 +1,72 @@
+name: Lint
+
+# The gate that needs no install: the workflows themselves, with actionlint for the syntax
+# and zizmor for the security posture. The source is linted by `vp check` in Test.
+#
+# Action versions are tracked by Renovate, which pins each one to its digest
+# (helpers:pinGitHubActionDigests) and keeps the @vX.Y.Z tag as a comment.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    # The files the release pull request changes, and nothing else it does.
+    paths-ignore:
+      - '.release-please-manifest.json'
+      - 'CHANGELOG.md'
+      - 'package.json'
+  # The release pull request is opened with GITHUB_TOKEN, and a `pull_request` run of such a
+  # pull request waits for someone to approve it ("Approve workflows to run"). So no run is
+  # made for it: it changes only the files `paths-ignore` lists, and the release workflow
+  # dispatches this one on its branch instead, which needs no approval.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run of the push before it, and so does a new
+# dispatch on a branch. Runs on main are never cancelled: each commit there keeps its own
+# result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Neither tool is an npm dependency, so Renovate does not see them and the versions are
+      # pinned here by hand. zizmor is a Rust tool published on PyPI; actionlint-py downloads the
+      # official actionlint release for its version and verifies the tarball's sha256. pipx is on
+      # the hosted runner.
+      - run: pipx install zizmor==1.30.0
+      - run: pipx install actionlint-py==1.7.12.24
+
+      - run: actionlint
+
+      - run: zizmor .github/workflows
+
+  # The check of a dispatched run stays on the commit and is not counted on a pull request,
+  # so a `lint` the main ruleset requires would never be met on the release pull request
+  # (release.yml). A commit status is counted, so the result is written as one.
+  report:
+    needs: lint
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Write the result as a commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GH_REPO/statuses/$SHA" \
+            -f state=success -f context=lint -f target_url="$RUN_URL"

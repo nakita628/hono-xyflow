@@ -1,0 +1,108 @@
+name: release
+
+# release-please does the bookkeeping, in the two steps its documentation describes.
+#
+# On every push to main it keeps one pull request open that bumps the version in package.json
+# and writes CHANGELOG.md from the Conventional Commits since the last tag: `fix` is a patch,
+# `feat` a minor, and a breaking change a minor too while the version is 0.x
+# (release-please-config.json).
+#
+# Merging that pull request is the release decision. The push it makes runs this workflow
+# again: release-please tags the merge commit, writes the GitHub release from the changelog
+# section, and `publish` sends that tag to npm.
+#
+# The release pull request is written with GITHUB_TOKEN, and a `pull_request` run of such a
+# pull request waits for someone to approve it. Test, Lint and PR title leave out the files
+# it changes (`paths-ignore`), so no run waits there, and `test` and `lint` would never
+# report on it. A dispatched run needs no approval, so this workflow dispatches both on the
+# branch of the pull request whenever release-please opens or updates it. The check of a
+# dispatched run is not counted on a pull request, so each of the two workflows also writes
+# its result as a commit status of the same name (`report`), which is.
+#
+# If `publish` fails, re-run the failed job: the tag and the release are already written and
+# the job publishes the same tag again.
+#
+# If `publish` never ran — `release-please` failed after it wrote the tag — a re-run does not
+# help: release-please finds the release already made and reports none. Run this workflow by
+# hand on main with the tag (`gh workflow run release.yml -f tag=v0.1.0`), and `publish`
+# sends that tag to npm.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: A tag that is released but not on npm (v0.1.0). Empty for a normal run.
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      # To dispatch Test and Lint on the release pull request.
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      released: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # `pr` is set when release-please opened or updated the pull request in this run; one
+      # it left as it was already has its checks.
+      - name: Run Test and Lint on the release pull request
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # Not `fromJSON(...)` here: `env` is evaluated even when `if` skips the step, and
+          # `pr` is empty in a run that opened no pull request — the run that releases.
+          PR: ${{ steps.release.outputs.pr }}
+        run: |
+          BRANCH=$(jq -r .headBranchName <<<"$PR")
+          gh workflow run test.yml --ref "$BRANCH"
+          gh workflow run lint.yml --ref "$BRANCH"
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: release-please
+    if: needs.release-please.outputs.released == 'true' || inputs.tag != ''
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # The tag, not the pushed commit: a run that waited in the queue may release a merge
+      # that an earlier push made. A tag given by hand comes first; `refs/tags/` keeps it
+      # from naming a branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || needs.release-please.outputs.tag }}
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version: '26'
+          cache: true
+
+      - run: vp install --frozen-lockfile
+
+      - run: vp pack
+
+      # vp has no publish command; pnpm publishes with npm provenance (id-token: write).
+      - run: corepack enable && pnpm publish --no-git-checks
