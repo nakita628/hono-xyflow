@@ -270,7 +270,7 @@ export type FlowProps<
     | boolean
     | { nodes: NodeType[]; edges: EdgeType[] }
     | Promise<boolean | { nodes: NodeType[]; edges: EdgeType[] }>;
-  /** Called once, when the flow is ready, with the same object as `useReactFlow()`. */
+  /** Called once, when the flow is ready, with the same object as `useFlow()`. */
   onInit?: (instance: FlowInstance<NodeType, EdgeType>) => void;
 
   /** The color scheme. `'system'`, the default, follows the system, or a `dark` or `light` class or a `data-theme` above the flow. */
@@ -294,7 +294,7 @@ export type FlowProps<
   children?: Child;
 };
 
-/** What `useReactFlow()` returns: the functions to read and change the flow. */
+/** What `useFlow()` returns: the functions to read and change the flow. */
 export type FlowInstance<
   NodeType extends Node = Node,
   EdgeType extends Edge = Edge,

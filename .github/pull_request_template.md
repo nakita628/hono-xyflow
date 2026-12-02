@@ -15,7 +15,7 @@ person reading the release notes, not for the diff.
 
 ## What
 
-<!-- What changed, as someone rendering `<Flow />` or calling `useReactFlow()` sees it. One to three sentences. -->
+<!-- What changed, as someone rendering `<Flow />` or calling `useFlow()` sees it. One to three sentences. -->
 
 ## Where
 

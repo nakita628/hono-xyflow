@@ -1,4 +1,10 @@
-export { Flow, Flow as ReactFlow, ReactFlowProvider } from './flow.js';
+// The names of React Flow stay as aliases, so code written for it reads the same here.
+export {
+  Flow,
+  Flow as ReactFlow,
+  FlowProvider,
+  FlowProvider as ReactFlowProvider,
+} from './flow.js';
 export type {
   FlowInstance,
   FlowInstance as ReactFlowInstance,
@@ -60,7 +66,8 @@ export {
   useEqualSelector,
   useNodesStore,
   useOptionsStore,
-  useReactFlowStoreApi,
+  useFlowStoreApi,
+  useFlowStoreApi as useReactFlowStoreApi,
   useSelectionStore,
   useShallow,
   useViewportStore,
@@ -78,7 +85,8 @@ export {
   useNodesData,
   useNodesInitialized,
   useNodesState,
-  useReactFlow,
+  useFlow,
+  useFlow as useReactFlow,
   useStore,
   useStoreApi,
   useUpdateNodeInternals,
