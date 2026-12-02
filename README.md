@@ -3,13 +3,13 @@
 Node-based UIs for [Hono](https://hono.dev/): flow charts, diagrams, workflow editors.
 Built on `hono/jsx`, with no other runtime dependency.
 
-- 🧩 Components, hooks and helpers: `Handle`, `Background`, `Controls`, `MiniMap`, `Panel`, `useNodesState`, `useReactFlow`, `addEdge`, `getBezierPath`, ...
+- 🧩 Components, hooks and helpers: `Handle`, `Background`, `Controls`, `MiniMap`, `Panel`, `useNodesState`, `useFlow`, `addEdge`, `getBezierPath`, ...
 - 🖱️ Pan, zoom, drag, select, connect, reconnect, resize and delete, with the pointer, touch and the keyboard
 - 🎨 Styled with `--xy-*` variables and `.react-flow__*` class names, light and dark; no stylesheet to import
 - 🖥️ Renders on the server with `hono/jsx`, and takes over in the browser with `hono/jsx/dom`
 - 🪶 Zero dependencies: all it needs is `hono`
 
-**[Storybook](https://nakita628.github.io/hono-xyflow/)** — the flow, the edge types, sub flows, custom nodes and edges, live.
+**[Storybook](https://nakita628.github.io/hono-xyflow/)** — every feature below, live: the flow and its options, nodes (built-in, custom, resizable, computed), edges (types, markers, toolbars, connecting), interaction (events, drag and drop, selection), the viewport, and styling.
 
 ## Installation
 
@@ -120,7 +120,7 @@ const onNodesChange = useCallback(
 
 The changes are an array with a few methods of its own: `changes.applyTo(nodes)` is the same as `applyNodeChanges(changes, nodes)`, and `changes.getByType('position')` and `changes.getForNode(id)` pick some. `debug` on `Flow` logs them.
 
-To let the flow keep the state itself, pass `defaultNodes` and `defaultEdges` instead, and read or change them through `useReactFlow()`.
+To let the flow keep the state itself, pass `defaultNodes` and `defaultEdges` instead, and read or change them through `useFlow()`.
 
 ```tsx
 <Flow defaultNodes={initialNodes} defaultEdges={initialEdges} />
@@ -160,13 +160,13 @@ type Node = {
 A node type is a component. Put `Handle`s where edges attach.
 
 ```tsx
-import { Handle, Position, useReactFlow } from 'hono-xyflow'
+import { Handle, Position, useFlow } from 'hono-xyflow'
 import type { Node, NodeProps } from 'hono-xyflow'
 
 type TextNode = Node<{ text: string }, 'text'>
 
 function TextNodeView({ id, data, selected }: NodeProps<TextNode>) {
-  const { updateNodeData } = useReactFlow()
+  const { updateNodeData } = useFlow()
   return (
     <div class={selected ? 'text-node selected' : 'text-node'}>
       <Handle type="target" position={Position.Left} />
@@ -195,7 +195,7 @@ const nodeTypes = { text: TextNodeView }
 import { NodeResizer, NodeToolbar, Position } from 'hono-xyflow';
 
 function TaskNode({ id, data, selected }: NodeProps) {
-  const { deleteElements } = useReactFlow();
+  const { deleteElements } = useFlow();
   return (
     <>
       <NodeResizer isVisible={selected} minWidth={100} minHeight={40} />
@@ -242,12 +242,12 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   getBezierPath,
-  useReactFlow,
+  useFlow,
 } from 'hono-xyflow';
 import type { EdgeProps } from 'hono-xyflow';
 
 function ButtonEdge({ id, markerEnd, ...props }: EdgeProps) {
-  const { deleteElements } = useReactFlow();
+  const { deleteElements } = useFlow();
   const [path, labelX, labelY] = getBezierPath(props);
   return (
     <>
@@ -390,12 +390,12 @@ Edges are under the nodes. An edge with a `zIndex` above the one of a node is dr
 
 Only the nodes and edges in view are on the page; panning brings the others in. Without it every node is rendered, which is fine up to around a thousand. Give the nodes a `width` and `height` (or let them be measured once) so the flow knows where they are.
 
-## useReactFlow
+## useFlow
 
-The functions to read and change a flow, from any component inside it — or next to it, inside a `ReactFlowProvider`.
+The functions to read and change a flow, from any component inside it — or next to it, inside a `FlowProvider`.
 
 ```tsx
-const flow = useReactFlow()
+const flow = useFlow()
 
 flow.getNodes(); flow.getNode(id); flow.getEdges()
 flow.getInternalNode(id) // with its size and its position in the flow
@@ -414,15 +414,15 @@ flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) // where to pu
 ```
 
 ```tsx
-<ReactFlowProvider>
-  <Sidebar /> {/* can call useReactFlow() */}
+<FlowProvider>
+  <Sidebar /> {/* can call useFlow() */}
   <Flow ... />
-</ReactFlowProvider>
+</FlowProvider>
 ```
 
 A move with a `duration` zooms out, pans and zooms in, so that the way is seen. `interpolate: 'linear'` goes straight, and `ease` sets how it speeds up and slows down (`(t) => t` for a constant speed).
 
-Other hooks: `useNodes`, `useEdges`, `useViewport`, `useStore(selector)` (render again when the selection changes), `useConnection`, `useNodeId`, `useNodesData`, `useNodeConnections`, `useInternalNode`, `useNodesInitialized`, `useUpdateNodeInternals`, `useNode(id)`, `useEdge(id)`, `useInternalNodes`, `useKeyPress`. For one part of the state each: `useNodesStore`, `useEdgesStore`, `useViewportStore`, `useConnectionStore`, `useSelectionStore`, `useOptionsStore`, with `useShallow(selector)` for a selector that returns a new object every time, and `useReactFlowStoreApi()` to read without subscribing.
+Other hooks: `useNodes`, `useEdges`, `useViewport`, `useStore(selector)` (render again when the selection changes), `useConnection`, `useNodeId`, `useNodesData`, `useNodeConnections`, `useInternalNode`, `useNodesInitialized`, `useUpdateNodeInternals`, `useNode(id)`, `useEdge(id)`, `useInternalNodes`, `useKeyPress`. For one part of the state each: `useNodesStore`, `useEdgesStore`, `useViewportStore`, `useConnectionStore`, `useSelectionStore`, `useOptionsStore`, with `useShallow(selector)` for a selector that returns a new object every time, and `useFlowStoreApi()` to read without subscribing.
 
 ```tsx
 // called as the view moves, and when the selection changes; keep the functions the same between renders
