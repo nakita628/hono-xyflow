@@ -1,3 +1,4 @@
+import type { EdgeChangeset, NodeChangeset } from '../utils/index.js';
 import type { Child } from 'hono/jsx';
 
 /** The side of a node a handle sits on, and the direction an edge leaves it. */
@@ -35,6 +36,50 @@ export type ConnectionLineType =
 /** Whether a selection box selects the nodes it touches or only those it contains. */
 export const SelectionMode = { Partial: 'partial', Full: 'full' } as const;
 export type SelectionMode = (typeof SelectionMode)[keyof typeof SelectionMode];
+
+/** The directions the wheel pans in, with `panOnScroll`. */
+export const PanOnScrollMode = {
+  Free: 'free',
+  Vertical: 'vertical',
+  Horizontal: 'horizontal',
+} as const;
+export type PanOnScrollMode =
+  (typeof PanOnScrollMode)[keyof typeof PanOnScrollMode];
+
+export type ZIndexMode = 'auto' | 'basic' | 'manual';
+
+/** A point of a node, as fractions of its width and height. */
+export type NodeOrigin = [number, number];
+
+/** The texts read by screen readers. */
+export const defaultAriaLabelConfig = {
+  'node.a11yDescription.default':
+    'Press enter or space to select a node. Press delete to remove it and escape to cancel.',
+  'node.a11yDescription.keyboardDisabled':
+    'Press enter or space to select a node. You can then use the arrow keys to move the node around. Press delete to remove it and escape to cancel.',
+  'node.a11yDescription.ariaLiveMessage': ({
+    direction,
+    x,
+    y,
+  }: {
+    direction: string;
+    x: number;
+    y: number;
+  }) => `Moved selected node ${direction}. New position, x: ${x}, y: ${y}`,
+  'edge.a11yDescription.default':
+    'Press enter or space to select an edge. You can then press delete to remove it or escape to cancel.',
+  'controls.ariaLabel': 'Control Panel',
+  'controls.zoomIn.ariaLabel': 'Zoom In',
+  'controls.zoomOut.ariaLabel': 'Zoom Out',
+  'controls.fitView.ariaLabel': 'Fit View',
+  'controls.interactive.ariaLabel': 'Toggle Interactivity',
+  'minimap.ariaLabel': 'Mini Map',
+  'handle.ariaLabel': 'Handle',
+};
+export type AriaLabelConfig = typeof defaultAriaLabelConfig;
+
+/** Told about what the flow could not do: a node type that is not registered, for example. */
+export type OnError = (code: string, message: string) => void;
 
 export const BackgroundVariant = {
   Dots: 'dots',
@@ -88,6 +133,10 @@ export type Node<
   zIndex?: number;
   /** `'parent'` keeps the node inside its parent; an extent keeps it inside those coordinates. */
   extent?: 'parent' | CoordinateExtent;
+  /** The parent grows when this node is dragged or resized past its border. */
+  expandParent?: boolean;
+  /** The point of the node its `position` places: `[0, 0]` the top left corner, `[0.5, 0.5]` the middle. Defaults to `nodeOrigin` of the flow. */
+  origin?: NodeOrigin;
   style?: CSSProperties;
   className?: string;
   ariaLabel?: string;
@@ -165,7 +214,8 @@ export type NodeDimensionChange = {
   /** Whether the user is resizing the node, with a `NodeResizer`. */
   resizing?: boolean;
   /** Sets `width` and `height` of the node, not only what was measured: a resize, as opposed to a measurement. */
-  setAttributes?: boolean;
+  /** Whether the size becomes the `width` and `height` of the node, or one of the two. */
+  setAttributes?: boolean | 'width' | 'height';
 };
 export type NodePositionChange = {
   id: string;
@@ -221,11 +271,26 @@ export type EdgeChange<EdgeType extends Edge = Edge> =
   | EdgeReplaceChange<EdgeType>;
 
 export type OnNodesChange<NodeType extends Node = Node> = (
-  changes: NodeChange<NodeType>[]
+  changes: NodeChangeset<NodeType>
 ) => void;
 export type OnEdgesChange<EdgeType extends Edge = Edge> = (
-  changes: EdgeChange<EdgeType>[]
+  changes: EdgeChangeset<EdgeType>
 ) => void;
+
+/** One end of an edge, seen from a node. */
+export type NodeConnection = {
+  edgeId: string;
+  source: string;
+  target: string;
+  sourceHandle: string | null;
+  targetHandle: string | null;
+};
+
+export type ProOptions = {
+  account?: string;
+  /** Takes the attribution out of the corner of the flow. */
+  hideAttribution: boolean;
+};
 export type OnConnect = (connection: Connection) => void;
 export type IsValidConnection = (connection: Connection) => boolean;
 
@@ -323,23 +388,46 @@ export type ConnectionState = {
   toHandle: { nodeId: string; id: string | null; type: HandleType } | null;
   /** Whether releasing now would connect; `null` when no handle is near. */
   isValid: boolean | null;
+  /** Where the pointer is, in the flow: `to` is the handle the line snapped to, when there is one. */
+  pointer: XYPosition;
   /** The edge whose end is being dragged to another handle, when this is a reconnection. */
   reconnecting?: string;
 };
 
 export type FitViewOptions = {
-  /** Space around the nodes, as a fraction of the view. @default 0.1 */
-  padding?: number;
+  /** Space around the nodes: pixels (`20`, `'20px'`), a part of the view (`'5%'`), or one for each side. @default '5%' */
+  padding?: Padding;
   includeHiddenNodes?: boolean;
   minZoom?: number;
   maxZoom?: number;
   /** Animates the change, in milliseconds. */
   duration?: number;
+  ease?: (t: number) => number;
+  interpolate?: 'smooth' | 'linear';
   /** Fits these nodes only. */
   nodes?: { id: string }[];
 };
 
-export type ViewportHelperOptions = { duration?: number };
+export type PaddingWithUnit = `${number}px` | `${number}%` | number;
+export type Padding =
+  | PaddingWithUnit
+  | {
+      top?: PaddingWithUnit;
+      right?: PaddingWithUnit;
+      bottom?: PaddingWithUnit;
+      left?: PaddingWithUnit;
+      x?: PaddingWithUnit;
+      y?: PaddingWithUnit;
+    };
+
+export type ViewportHelperOptions = {
+  /** Animates the change, in milliseconds. */
+  duration?: number;
+  /** How the animation speeds up and slows down: from 0 to 1. @default in and out, cubic */
+  ease?: (t: number) => number;
+  /** `'smooth'` zooms out, pans and zooms in; `'linear'` goes straight. @default 'smooth' */
+  interpolate?: 'smooth' | 'linear';
+};
 
 export type PanelPosition =
   | 'top-left'
@@ -371,3 +459,30 @@ export type OnSelectionChange<
   NodeType extends Node = Node,
   EdgeType extends Edge = Edge,
 > = (params: { nodes: NodeType[]; edges: EdgeType[] }) => void;
+
+/** The props of a `connectionLineComponent`: it renders SVG, the line from a handle to the pointer. */
+export type ConnectionLineComponentProps<NodeType extends Node = Node> = {
+  connectionLineStyle?: CSSProperties;
+  connectionLineType: ConnectionLineType;
+  fromNode: InternalNode<NodeType>;
+  fromHandle: { nodeId: string; id: string | null; type: HandleType };
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  fromPosition: Position;
+  toPosition: Position;
+  /** `null` while the line points at no handle. */
+  connectionStatus: 'valid' | 'invalid' | null;
+  toNode: InternalNode<NodeType> | null;
+  toHandle: { nodeId: string; id: string | null; type: HandleType } | null;
+  pointer: XYPosition;
+};
+
+/** How a `NodeResizeControl` looks: a square to grab, or a line along a side. */
+export const ResizeControlVariant = {
+  Line: 'line',
+  Handle: 'handle',
+} as const;
+export type ResizeControlVariant =
+  (typeof ResizeControlVariant)[keyof typeof ResizeControlVariant];

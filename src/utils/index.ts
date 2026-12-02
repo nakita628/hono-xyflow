@@ -11,6 +11,8 @@ import type {
   NodeDimensionChange,
   NodePositionChange,
   NodeSelectionChange,
+  Padding,
+  PaddingWithUnit,
   Rect,
   Viewport,
   XYPosition,
@@ -163,8 +165,148 @@ const isEdgeUpdate = <EdgeType extends Edge>(
   change: EdgeChange<EdgeType>
 ): change is EdgeSelectionChange => change.type === 'select';
 
+/** A change names its element, or, when it adds one, carries it. */
+type AnyChange = { type: string } & ({ id: string } | { item: { id: string } });
+const idOf = (change: AnyChange) =>
+  'id' in change ? change.id : change.item.id;
+
+/**
+ * The changes of one report, as `onNodesChange` and `onEdgesChange` get them. It is an array of the changes, and it
+ * can be asked for those of one element or of one type, and applied.
+ *
+ * @example
+ * const onNodesChange = (changes) => setNodes((nodes) => changes.applyTo(nodes))
+ */
+export class Changeset<
+  Item extends { id: string },
+  Change extends AnyChange,
+> extends Array<Change> {
+  /** What `filter`, `map` and the like return is a plain array. */
+  static override get [Symbol.species]() {
+    return Array;
+  }
+
+  /** Queues a change, or several. An element has one `add` change at most: a later one takes its place. */
+  add(change: Change | Change[]) {
+    for (const item of Array.isArray(change) ? change : [change]) {
+      const existing =
+        item.type === 'add'
+          ? this.findIndex(
+              (other) => other.type === 'add' && idOf(other) === idOf(item)
+            )
+          : -1;
+      if (existing === -1) {
+        this.push(item);
+      } else {
+        this[existing] = item;
+      }
+    }
+  }
+
+  /** Takes out one change: the same object that was added. */
+  remove(change: Change) {
+    const index = this.indexOf(change);
+    if (index !== -1) {
+      this.splice(index, 1);
+    }
+  }
+
+  /** The changes of one element, without the one that adds it. */
+  getForElement(id: string): Change[] {
+    return this.filter(
+      (change) => idOf(change) === id && change.type !== 'add'
+    );
+  }
+
+  /** Takes out every change of one element. */
+  removeForElement(id: string) {
+    const kept = this.filter((change) => idOf(change) !== id);
+    this.length = 0;
+    this.push(...kept);
+  }
+
+  clear() {
+    this.length = 0;
+  }
+
+  isEmpty() {
+    return this.length === 0;
+  }
+
+  /** The changes of one type: `'position'`, `'select'`, ... */
+  getByType<Type extends Change['type']>(
+    type: Type
+  ): Extract<Change, { type: Type }>[] {
+    return this.filter(
+      (change): change is Extract<Change, { type: Type }> =>
+        change.type === type
+    );
+  }
+
+  /** The changes as a plain array: those that add an element first. */
+  toArray(): Change[] {
+    return [
+      ...this.filter((change) => change.type === 'add'),
+      ...this.filter((change) => change.type !== 'add'),
+    ];
+  }
+
+  /** The elements the changes add. */
+  getNewElements(): Item[] {
+    const items: Item[] = [];
+    for (const change of this) {
+      if (change.type === 'add' && 'item' in change) {
+        // oxlint-disable-next-line typescript/consistent-type-assertions, typescript/no-unsafe-type-assertion -- a change that adds carries the element
+        items.push(change.item as Item);
+      }
+    }
+    return items;
+  }
+}
+
+const applyNodeUpdate = <NodeType extends Node>(
+  node: NodeType,
+  change: NodeUpdate
+): NodeType => {
+  if (change.type === 'select') {
+    return node.selected === change.selected
+      ? node
+      : { ...node, selected: change.selected };
+  }
+  const next = { ...node };
+  if (change.type === 'position') {
+    if (change.position !== undefined) {
+      next.position = change.position;
+    }
+    if (change.dragging !== undefined) {
+      next.dragging = change.dragging;
+    }
+    return next;
+  }
+  if (change.dimensions !== undefined) {
+    next.measured = { ...change.dimensions };
+    // a resize by the user sets the size, or one side of it; a measurement only records it
+    if (change.setAttributes === true || change.setAttributes === 'width') {
+      next.width = change.dimensions.width;
+    }
+    if (change.setAttributes === true || change.setAttributes === 'height') {
+      next.height = change.dimensions.height;
+    }
+  }
+  return next;
+};
+
+const applyEdgeUpdate = <EdgeType extends Edge>(
+  edge: EdgeType,
+  change: EdgeSelectionChange
+): EdgeType =>
+  edge.selected === change.selected
+    ? edge
+    : { ...edge, selected: change.selected };
+
 /**
  * Applies the changes the flow reports through `onNodesChange` to your nodes. Nodes that did not change are kept as they are.
+ * The two arguments are taken in either order: `(changes, nodes)` or `(nodes, changes)`.
  *
  * @example
  * const onNodesChange = (changes) => setNodes((nodes) => applyNodeChanges(changes, nodes))
@@ -172,33 +314,20 @@ const isEdgeUpdate = <EdgeType extends Edge>(
 export function applyNodeChanges<NodeType extends Node = Node>(
   changes: NodeChange<NodeType>[],
   nodes: NodeType[]
+): NodeType[];
+export function applyNodeChanges<NodeType extends Node = Node>(
+  nodes: NodeType[],
+  changes: Changeset<NodeType, NodeChange<NodeType>>
+): NodeType[];
+export function applyNodeChanges<NodeType extends Node = Node>(
+  first: NodeChange<NodeType>[] | NodeType[],
+  second: NodeChange<NodeType>[] | NodeType[]
 ): NodeType[] {
-  return applyChanges(changes, nodes, isNodeUpdate, (node, change) => {
-    if (change.type === 'select') {
-      return node.selected === change.selected
-        ? node
-        : { ...node, selected: change.selected };
-    }
-    const next = { ...node };
-    if (change.type === 'position') {
-      if (change.position !== undefined) {
-        next.position = change.position;
-      }
-      if (change.dragging !== undefined) {
-        next.dragging = change.dragging;
-      }
-      return next;
-    }
-    if (change.dimensions !== undefined) {
-      next.measured = { ...change.dimensions };
-      // a resize by the user sets the size; a measurement only records it
-      if (change.setAttributes === true) {
-        next.width = change.dimensions.width;
-        next.height = change.dimensions.height;
-      }
-    }
-    return next;
-  });
+  // oxlint-disable-next-line typescript/consistent-type-assertions, typescript/no-unsafe-type-assertion -- one is the nodes, the other the changes: a set of changes says which
+  const [changes, nodes] = (
+    second instanceof Changeset ? [second, first] : [first, second]
+  ) as [NodeChange<NodeType>[], NodeType[]];
+  return applyChanges(changes, nodes, isNodeUpdate, applyNodeUpdate);
 }
 
 /**
@@ -210,12 +339,80 @@ export function applyNodeChanges<NodeType extends Node = Node>(
 export function applyEdgeChanges<EdgeType extends Edge = Edge>(
   changes: EdgeChange<EdgeType>[],
   edges: EdgeType[]
+): EdgeType[];
+export function applyEdgeChanges<EdgeType extends Edge = Edge>(
+  edges: EdgeType[],
+  changes: Changeset<EdgeType, EdgeChange<EdgeType>>
+): EdgeType[];
+export function applyEdgeChanges<EdgeType extends Edge = Edge>(
+  first: EdgeChange<EdgeType>[] | EdgeType[],
+  second: EdgeChange<EdgeType>[] | EdgeType[]
 ): EdgeType[] {
-  return applyChanges(changes, edges, isEdgeUpdate, (edge, change) =>
-    edge.selected === change.selected
-      ? edge
-      : { ...edge, selected: change.selected }
-  );
+  // oxlint-disable-next-line typescript/consistent-type-assertions, typescript/no-unsafe-type-assertion -- see `applyNodeChanges`
+  const [changes, edges] = (
+    second instanceof Changeset ? [second, first] : [first, second]
+  ) as [EdgeChange<EdgeType>[], EdgeType[]];
+  return applyChanges(changes, edges, isEdgeUpdate, applyEdgeUpdate);
+}
+
+/** The changes of the nodes. */
+export class NodeChangeset<NodeType extends Node = Node> extends Changeset<
+  NodeType,
+  NodeChange<NodeType>
+> {
+  constructor(changes?: NodeChange<NodeType>[]) {
+    super();
+    if (changes) {
+      this.add(changes);
+    }
+  }
+
+  /** The nodes with the changes applied. */
+  applyTo(nodes: NodeType[]): NodeType[] {
+    return applyNodeChanges(this, nodes);
+  }
+
+  getForNode(id: string) {
+    return this.getForElement(id);
+  }
+
+  removeForNode(id: string) {
+    this.removeForElement(id);
+  }
+
+  getNewNodes() {
+    return this.getNewElements();
+  }
+}
+
+/** The changes of the edges. */
+export class EdgeChangeset<EdgeType extends Edge = Edge> extends Changeset<
+  EdgeType,
+  EdgeChange<EdgeType>
+> {
+  constructor(changes?: EdgeChange<EdgeType>[]) {
+    super();
+    if (changes) {
+      this.add(changes);
+    }
+  }
+
+  /** The edges with the changes applied. */
+  applyTo(edges: EdgeType[]): EdgeType[] {
+    return applyEdgeChanges(this, edges);
+  }
+
+  getForEdge(id: string) {
+    return this.getForElement(id);
+  }
+
+  removeForEdge(id: string) {
+    this.removeForElement(id);
+  }
+
+  getNewEdges() {
+    return this.getNewElements();
+  }
 }
 
 /** The changes that turn `previous` into `next`: what `setNodes` and `setEdges` report. */
@@ -428,19 +625,75 @@ export function getViewportForBounds(
   bounds: Rect,
   width: number,
   height: number,
-  minZoom: number,
-  maxZoom: number,
-  padding = 0.1
+  minZoom = 0,
+  maxZoom = Number.POSITIVE_INFINITY,
+  padding: Padding = 0
 ): Viewport {
-  const xZoom = width / (bounds.width * (1 + padding));
-  const yZoom = height / (bounds.height * (1 + padding));
-  const zoom = clamp(Math.min(xZoom, yZoom), minZoom, maxZoom);
+  const wanted = parsePaddings(padding, width, height);
+  const fit = Math.min(
+    (width - wanted.left - wanted.right) / bounds.width,
+    (height - wanted.top - wanted.bottom) / bounds.height
+  );
+  const zoom = Number.isFinite(fit)
+    ? clamp(fit, minZoom, maxZoom)
+    : clamp(1, minZoom, maxZoom);
+  const x = width / 2 - (bounds.x + bounds.width / 2) * zoom;
+  const y = height / 2 - (bounds.y + bounds.height / 2) * zoom;
+  // centered, the space around may be less than a side asks for: the view moves to give it
+  const left = Math.min(Math.floor(bounds.x * zoom + x) - wanted.left, 0);
+  const top = Math.min(Math.floor(bounds.y * zoom + y) - wanted.top, 0);
+  const right = Math.min(
+    Math.floor(width - ((bounds.x + bounds.width) * zoom + x)) - wanted.right,
+    0
+  );
+  const bottom = Math.min(
+    Math.floor(height - ((bounds.y + bounds.height) * zoom + y)) -
+      wanted.bottom,
+    0
+  );
+  return { x: x - left + right, y: y - top + bottom, zoom };
+}
+
+/** One padding in pixels: a number is pixels, `'10px'` too, and `'5%'` is a part of the view. */
+function parsePadding(padding: PaddingWithUnit, size: number): number {
+  if (typeof padding === 'number') {
+    return Math.floor(padding);
+  }
+  const value = Number.parseFloat(padding);
+  if (!Number.isNaN(value) && padding.endsWith('px')) {
+    return Math.floor(value);
+  }
+  if (!Number.isNaN(value) && padding.endsWith('%')) {
+    return Math.floor(size * value * 0.01);
+  }
+  // oxlint-disable-next-line no-console -- a padding that cannot be read is a mistake in the code of the app
+  console.error(
+    `The padding value "${padding}" is invalid. Please provide a number or a string with a valid unit (px or %).`
+  );
+  return 0;
+}
+
+function parsePaddings(padding: Padding, width: number, height: number) {
+  if (typeof padding !== 'object') {
+    const x = parsePadding(padding, width);
+    const y = parsePadding(padding, height);
+    return { top: y, right: x, bottom: y, left: x };
+  }
   return {
-    x: width / 2 - (bounds.x + bounds.width / 2) * zoom,
-    y: height / 2 - (bounds.y + bounds.height / 2) * zoom,
-    zoom: Number.isFinite(zoom) ? zoom : clamp(1, minZoom, maxZoom),
+    top: parsePadding(padding.top ?? padding.y ?? 0, height),
+    bottom: parsePadding(padding.bottom ?? padding.y ?? 0, height),
+    left: parsePadding(padding.left ?? padding.x ?? 0, width),
+    right: parsePadding(padding.right ?? padding.x ?? 0, width),
   };
 }
+
+/** How far a view may be moved one way, for it to stay in an extent; in the middle when the extent is smaller than the view. */
+const constrained = (low: number, high: number) => {
+  if (high > low) {
+    return (low + high) / 2;
+  }
+  return Math.min(0, low) || Math.max(0, high);
+};
 
 /** The viewport kept inside an extent of the flow, for a view of the given size. */
 export function clampViewport(
@@ -449,12 +702,88 @@ export function clampViewport(
   width: number,
   height: number
 ): Viewport {
-  const { zoom } = viewport;
-  return {
-    // the left of the view cannot go left of the extent, nor its right beyond it
-    x: clamp(viewport.x, width - extent[1][0] * zoom, -extent[0][0] * zoom),
-    y: clamp(viewport.y, height - extent[1][1] * zoom, -extent[0][1] * zoom),
-    zoom,
+  const { x, y, zoom } = viewport;
+  // what the view shows, less the extent: on the left and the top it must not be negative, on the other sides not positive
+  const moveX = constrained(
+    -x / zoom - extent[0][0],
+    (width - x) / zoom - extent[1][0]
+  );
+  const moveY = constrained(
+    -y / zoom - extent[0][1],
+    (height - y) / zoom - extent[1][1]
+  );
+  return { x: x + moveX * zoom, y: y + moveY * zoom, zoom };
+}
+
+type View = [number, number, number];
+
+/**
+ * The path between two views that looks smooth, by van Wijk and Nuij: it zooms out, pans and zooms in.
+ * A view is its center and its width, `[x, y, width]`.
+ */
+function interpolateZoom(from: View, to: View): (t: number) => View {
+  const [x0, y0, w0] = from;
+  const [x1, y1, w1] = to;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const d2 = dx * dx + dy * dy;
+  const rho = Math.SQRT2;
+  if (d2 < 1e-12) {
+    const length = Math.log(w1 / w0) / rho;
+    return (t) => [x0 + t * dx, y0 + t * dy, w0 * Math.exp(rho * t * length)];
+  }
+  const d1 = Math.sqrt(d2);
+  const b0 = (w1 * w1 - w0 * w0 + 4 * d2) / (2 * w0 * 2 * d1);
+  const b1 = (w1 * w1 - w0 * w0 - 4 * d2) / (2 * w1 * 2 * d1);
+  const r0 = Math.log(Math.sqrt(b0 * b0 + 1) - b0);
+  const r1 = Math.log(Math.sqrt(b1 * b1 + 1) - b1);
+  const length = (r1 - r0) / rho;
+  return (t) => {
+    const s = t * length;
+    const cosh0 = Math.cosh(r0);
+    const u =
+      (w0 / (2 * d1)) * (cosh0 * Math.tanh(rho * s + r0) - Math.sinh(r0));
+    return [x0 + u * dx, y0 + u * dy, (w0 * cosh0) / Math.cosh(rho * s + r0)];
+  };
+}
+
+/**
+ * The viewports between two, for an animated move. `point` is the point of the view the move is seen from:
+ * its middle, or where the pointer is.
+ */
+export function interpolateViewport(
+  from: Viewport,
+  to: Viewport,
+  size: { width: number; height: number },
+  point: XYPosition,
+  linear: boolean
+): (t: number) => Viewport {
+  const width = Math.max(size.width, size.height);
+  if (width === 0) {
+    return (t) => ({
+      x: from.x + (to.x - from.x) * t,
+      y: from.y + (to.y - from.y) * t,
+      zoom: from.zoom + (to.zoom - from.zoom) * t,
+    });
+  }
+  const view = (viewport: Viewport): View => [
+    (point.x - viewport.x) / viewport.zoom,
+    (point.y - viewport.y) / viewport.zoom,
+    width / viewport.zoom,
+  ];
+  const start = view(from);
+  const end = view(to);
+  const between = linear
+    ? (t: number): View => [
+        start[0] + (end[0] - start[0]) * t,
+        start[1] + (end[1] - start[1]) * t,
+        start[2] + (end[2] - start[2]) * t,
+      ]
+    : interpolateZoom(start, end);
+  return (t) => {
+    const [x, y, w] = between(t);
+    const zoom = width / w;
+    return { x: point.x - x * zoom, y: point.y - y * zoom, zoom };
   };
 }
 

@@ -82,16 +82,27 @@ export function Handle({
   // only the handles a connection starts from or points at render again while it is dragged
   const connecting = useFlowSelector(
     store,
-    ({ connection, clickConnectStart: clicked }) => {
+    ({ connection, clickConnectStart: clicked, props }) => {
       const handleId = id ?? null;
+      const clickConnecting =
+        clicked?.nodeId === nodeId &&
+        clicked.id === handleId &&
+        clicked.type === type;
       if (!connection) {
-        // the first click of a connection by clicks
-        return clicked?.nodeId === nodeId &&
-          clicked.id === handleId &&
-          clicked.type === type
-          ? 'connectingfrom clickconnecting'
-          : '';
+        return cx(
+          // the first click of a connection by clicks
+          clickConnecting && 'connectingfrom clickconnecting',
+          // where a connection can start
+          connectable &&
+            (clickConnecting ? isConnectableEnd : isConnectableStart) &&
+            'connectionindicator'
+        );
       }
+      const possibleEnd =
+        (props.connectionMode ?? 'strict') === 'strict'
+          ? connection.fromType !== type
+          : connection.fromNodeId !== nodeId ||
+            connection.fromHandleId !== handleId;
       const from =
         connection.fromNodeId === nodeId &&
         connection.fromHandleId === handleId &&
@@ -103,7 +114,9 @@ export function Handle({
       return cx(
         from && 'connectingfrom',
         to && 'connectingto',
-        to && connection.isValid === true && 'valid'
+        to && connection.isValid === true && 'valid',
+        // and where the one being made can end
+        connectable && possibleEnd && isConnectableEnd && 'connectionindicator'
       );
     }
   );
@@ -211,6 +224,9 @@ type NodeWrapperProps = {
   selectable: boolean;
   connectable: boolean;
   focusable: boolean;
+  noPanClassName: string;
+  /** The id of the element that tells a screen reader what the keys do. */
+  describedBy: string | undefined;
 };
 
 const NodeWrapper = memo(
@@ -222,6 +238,8 @@ const NodeWrapper = memo(
     selectable,
     connectable,
     focusable,
+    noPanClassName,
+    describedBy,
   }: NodeWrapperProps) => {
     const store = useFlowStore();
     const { node, positionAbsolute, z } = internal;
@@ -280,6 +298,8 @@ const NodeWrapper = memo(
           node.selected === true && 'selected',
           selectable && 'selectable',
           draggable && 'draggable',
+          // a press on a node that can be dragged does not pan the view
+          draggable && noPanClassName,
           node.dragging === true && 'dragging',
           node.parentId !== undefined && 'child'
         )}
@@ -289,6 +309,7 @@ const NodeWrapper = memo(
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a node is a group of whatever its type renders; no element says that
         role="group"
         aria-roledescription="node"
+        aria-describedby={describedBy}
         aria-label={node.ariaLabel}
       >
         <NodeIdContext.Provider value={node.id}>
@@ -355,11 +376,19 @@ export const NodeRenderer = memo(() => {
     store,
     (state) => state.props.nodesFocusable ?? true
   );
+  const noPanClassName = useFlowSelector(
+    store,
+    (state) => state.props.noPanClassName ?? 'nopan'
+  );
+  const keyboard = useFlowSelector(
+    store,
+    (state) => state.props.disableKeyboardA11y !== true
+  );
   const visible = useFlowSelector(store, visibleNodes);
   const shown = visible === null ? undefined : new Set(visible.split('\n'));
 
   return (
-    <div class="react-flow__nodes">
+    <div class="react-flow__nodes react-flow__container">
       {nodes.map((node) => {
         const internal = lookup.get(node.id);
         if (
@@ -371,6 +400,12 @@ export const NodeRenderer = memo(() => {
         }
         const requested = node.type ?? 'default';
         const Component = nodeTypes?.[requested] ?? builtinNodes.get(requested);
+        if (!Component) {
+          store.error(
+            '003',
+            `Node type "${requested}" not found. Using fallback type "default".`
+          );
+        }
         return (
           <NodeWrapper
             key={node.id}
@@ -381,6 +416,10 @@ export const NodeRenderer = memo(() => {
             selectable={store.isSelectable(node)}
             connectable={store.isConnectable(node)}
             focusable={focusable}
+            noPanClassName={noPanClassName}
+            describedBy={
+              keyboard ? `react-flow__node-desc-${store.id}` : undefined
+            }
           />
         );
       })}

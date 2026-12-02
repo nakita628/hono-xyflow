@@ -124,8 +124,7 @@ export function NodeToolbar({
       </div>
     );
   // rendered by the flow in a layer over the nodes
-  usePortal('toolbar', content);
-  return null;
+  return usePortal('toolbar', content);
 }
 
 // ---------------------------------------------------------------------------
@@ -158,6 +157,10 @@ type ResizeOptions = {
   maxHeight?: number;
   /** Keeps the proportions the node has when the resize starts. @default false */
   keepAspectRatio?: boolean;
+  /** Resizes one way only. */
+  resizeDirection?: 'horizontal' | 'vertical';
+  /** A handle keeps its size on the screen when the view is zoomed out. @default true */
+  autoScale?: boolean;
   /** Return `false` to refuse a size. */
   shouldResize?: (event: PointerEvent, params: ResizeParams) => boolean;
   onResizeStart?: (event: PointerEvent, params: ResizeParams) => void;
@@ -194,6 +197,8 @@ export function NodeResizeControl({
   maxWidth = Number.MAX_VALUE,
   maxHeight = Number.MAX_VALUE,
   keepAspectRatio = false,
+  resizeDirection,
+  autoScale = true,
   shouldResize,
   onResizeStart,
   onResize,
@@ -208,7 +213,7 @@ export function NodeResizeControl({
   const id = nodeId ?? contextId ?? undefined;
   // a handle keeps its size on the screen whatever the zoom
   const zoom = useFlowSelector(store, (state) =>
-    variant === 'handle' ? state.viewport.zoom : 1
+    variant === 'handle' && autoScale ? state.viewport.zoom : 1
   );
   const sides = position.split('-');
   const left = sides.includes('left');
@@ -258,8 +263,14 @@ export function NodeResizeControl({
         const scale = store.state.viewport.zoom;
         const deltaX = (moveEvent.clientX - start.pointerX) / scale;
         const deltaY = (moveEvent.clientY - start.pointerY) / scale;
-        let width = clamp(start.width + growX * deltaX, minWidth, maxWidth);
-        let height = clamp(start.height + growY * deltaY, minHeight, maxHeight);
+        let width =
+          resizeDirection === 'vertical'
+            ? start.width
+            : clamp(start.width + growX * deltaX, minWidth, maxWidth);
+        let height =
+          resizeDirection === 'horizontal'
+            ? start.height
+            : clamp(start.height + growY * deltaY, minHeight, maxHeight);
         if (keepAspectRatio) {
           const horizontal = left || right;
           const vertical = top || bottom;
@@ -284,6 +295,12 @@ export function NodeResizeControl({
         };
       };
 
+      const origin = store.state.nodeLookup.get(id)?.node.origin ??
+        store.props.nodeOrigin ?? [0, 0];
+      // one way only: the other side of the node is left as it is
+      const attributes = { horizontal: 'width', vertical: 'height' } as const;
+      const setAttributes =
+        resizeDirection === undefined ? true : attributes[resizeDirection];
       const changes = (
         params: ResizeParams,
         resizing: boolean
@@ -293,14 +310,22 @@ export function NodeResizeControl({
           type: 'dimensions',
           dimensions: { width: params.width, height: params.height },
           resizing,
-          setAttributes: true,
+          setAttributes,
         },
-        ...(params.x !== start.x || params.y !== start.y || !resizing
+        ...(params.x !== start.x ||
+        params.y !== start.y ||
+        !resizing ||
+        origin[0] !== 0 ||
+        origin[1] !== 0
           ? [
               {
                 id,
                 type: 'position' as const,
-                position: { x: params.x, y: params.y },
+                // the position places the origin of the node, which moves in it as the node grows
+                position: {
+                  x: params.x + (params.width - start.width) * origin[0],
+                  y: params.y + (params.height - start.height) * origin[1],
+                },
               },
               ...childNodes.map((child) => ({
                 id: child.id,
@@ -349,6 +374,7 @@ export function NodeResizeControl({
       maxWidth,
       maxHeight,
       keepAspectRatio,
+      resizeDirection,
       shouldResize,
       onResizeStart,
       onResize,
@@ -359,7 +385,10 @@ export function NodeResizeControl({
   const controlStyle = useMemo(
     () => ({
       ...style,
-      ...(variant === 'handle' ? { scale: String(1 / zoom) } : {}),
+      // it does not shrink with the view; zoomed in, it is as large as it is
+      ...(variant === 'handle' && autoScale
+        ? { scale: String(Math.max(1 / zoom, 1)) }
+        : {}),
       ...(color === undefined
         ? {}
         : {
@@ -368,7 +397,7 @@ export function NodeResizeControl({
               : '--xy-resize-background-color']: color,
           }),
     }),
-    [style, variant, zoom, color]
+    [style, variant, autoScale, zoom, color]
   );
 
   return (

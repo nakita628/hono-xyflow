@@ -1,4 +1,5 @@
-import { useCallback, useMemo } from 'hono/jsx';
+import { memo, useCallback, useMemo } from 'hono/jsx';
+import { isMacOs } from '../helper/keys.js';
 import { useFlowSelector, useFlowStore } from '../helper/store.js';
 import { BackgroundVariant } from '../types/index.js';
 import {
@@ -6,7 +7,7 @@ import {
   getBoundsOfRects,
   getInternalNodesBounds,
 } from '../utils/index.js';
-import type { Child } from 'hono/jsx';
+import type { Child, FC } from 'hono/jsx';
 import type {
   CSSProperties,
   FitViewOptions,
@@ -67,6 +68,10 @@ export type BackgroundProps = {
   color?: string;
   /** The color behind the pattern. */
   bgColor?: string;
+  /** Moves the pattern: one number, or `[x, y]`. @default 0 */
+  offset?: number | [number, number];
+  /** A class for the dots or the lines themselves. */
+  patternClassName?: string;
   /** Needed for several backgrounds in one flow. */
   id?: string;
   class?: string;
@@ -85,8 +90,10 @@ export function Background({
   gap = 20,
   size,
   lineWidth = 1,
+  offset = 0,
   color,
   bgColor,
+  patternClassName,
   id,
   class: classProp,
   className,
@@ -94,35 +101,40 @@ export function Background({
 }: BackgroundProps) {
   const store = useFlowStore();
   const { x, y, zoom } = useFlowSelector(store, (state) => state.viewport);
+  const isDots = variant === BackgroundVariant.Dots;
+  const isCross = variant === BackgroundVariant.Cross;
+  const patternSize = size ?? (isCross ? 6 : 1);
   const [gapX, gapY] = Array.isArray(gap) ? gap : [gap, gap];
   const scaledGapX = gapX * zoom || 1;
   const scaledGapY = gapY * zoom || 1;
-  const patternSize = size ?? (variant === BackgroundVariant.Cross ? 6 : 1);
   const scaledSize = patternSize * zoom;
-  const isDots = variant === BackgroundVariant.Dots;
-  const isCross = variant === BackgroundVariant.Cross;
+  const [offsetX, offsetY] = Array.isArray(offset) ? offset : [offset, offset];
+  // a cross is as large as its size; dots and lines fill the gap
   const width = isCross ? scaledSize : scaledGapX;
   const height = isCross ? scaledSize : scaledGapY;
-  // dots are centered on the grid, and so are crosses; lines run along it
-  const centered = isDots ? scaledSize : scaledSize / 2;
-  const offsetX = isDots || isCross ? centered : scaledGapX / 2;
-  const offsetY = isDots || isCross ? centered : scaledGapY / 2;
+  const scaledOffsetX = offsetX * zoom + width / 2;
+  const scaledOffsetY = offsetY * zoom + height / 2;
   const svgStyle = useMemo(
     () => ({
       ...style,
-      ...(bgColor === undefined ? {} : { backgroundColor: bgColor }),
+      ...(bgColor === undefined
+        ? {}
+        : { '--xy-background-color-props': bgColor }),
+      ...(color === undefined
+        ? {}
+        : { '--xy-background-pattern-color-props': color }),
     }),
-    [style, bgColor]
-  );
-  const patternStyle = useMemo(
-    () =>
-      color === undefined ? undefined : { [isDots ? 'fill' : 'stroke']: color },
-    [color, isDots]
+    [style, bgColor, color]
   );
   const patternId = `xy-pattern-${store.id}-${id ?? variant}`;
   return (
     <svg
-      class={cx('react-flow__background', classProp, className)}
+      class={cx(
+        'react-flow__background',
+        'react-flow__container',
+        classProp,
+        className
+      )}
       style={svgStyle}
       data-testid="rf__background"
     >
@@ -133,22 +145,28 @@ export function Background({
         width={scaledGapX}
         height={scaledGapY}
         patternUnits="userSpaceOnUse"
-        patternTransform={`translate(-${offsetX},-${offsetY})`}
+        patternTransform={`translate(-${scaledOffsetX},-${scaledOffsetY})`}
       >
         {isDots ? (
           <circle
-            cx={scaledSize}
-            cy={scaledSize}
-            r={scaledSize}
-            class="react-flow__background-pattern dots"
-            style={patternStyle}
+            cx={scaledSize / 2}
+            cy={scaledSize / 2}
+            r={scaledSize / 2}
+            class={cx(
+              'react-flow__background-pattern',
+              'dots',
+              patternClassName
+            )}
           />
         ) : (
           <path
             d={`M${width / 2} 0 V${height} M0 ${height / 2} H${width}`}
             stroke-width={lineWidth}
-            class={cx('react-flow__background-pattern', variant)}
-            style={patternStyle}
+            class={cx(
+              'react-flow__background-pattern',
+              variant,
+              patternClassName
+            )}
           />
         )}
       </pattern>
@@ -163,14 +181,26 @@ export function Background({
   );
 }
 
-// drawn on a 24 by 24 grid, as strokes
+// the icons of React Flow: filled shapes, each in a box of its own
 const icons = {
-  plus: 'M12 5v14M5 12h14',
-  minus: 'M5 12h14',
-  fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
-  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
-  unlock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 7.5-2',
-};
+  plus: [
+    '0 0 32 32',
+    'M32 18.133H18.133V32h-4.266V18.133H0v-4.266h13.867V0h4.266v13.867H32z',
+  ],
+  minus: ['0 0 32 5', 'M0 0h32v4.2H0z'],
+  fit: [
+    '0 0 32 30',
+    'M3.692 4.63c0-.53.4-.938.939-.938h5.215V0H4.708C2.13 0 0 2.054 0 4.63v5.216h3.692V4.631zM27.354 0h-5.2v3.692h5.17c.53 0 .984.4.984.939v5.215H32V4.631A4.624 4.624 0 0027.354 0zm.954 24.83c0 .532-.4.94-.939.94h-5.215v3.768h5.215c2.577 0 4.631-2.13 4.631-4.707v-5.139h-3.692v5.139zm-23.677.94c-.531 0-.939-.4-.939-.94v-5.138H0v5.139c0 2.577 2.13 4.707 4.708 4.707h5.138V25.77H4.631z',
+  ],
+  lock: [
+    '0 0 25 32',
+    'M21.333 10.667H19.81V7.619C19.81 3.429 16.38 0 12.19 0 8 0 4.571 3.429 4.571 7.619v3.048H3.048A3.056 3.056 0 000 13.714v15.238A3.056 3.056 0 003.048 32h18.285a3.056 3.056 0 003.048-3.048V13.714a3.056 3.056 0 00-3.048-3.047zM12.19 24.533a3.056 3.056 0 01-3.047-3.047 3.056 3.056 0 013.047-3.048 3.056 3.056 0 013.048 3.048 3.056 3.056 0 01-3.048 3.047zm4.724-13.866H7.467V7.619c0-2.59 2.133-4.724 4.723-4.724 2.591 0 4.724 2.133 4.724 4.724v3.048z',
+  ],
+  unlock: [
+    '0 0 25 32',
+    'M21.333 10.667H19.81V7.619C19.81 3.429 16.38 0 12.19 0c-4.114 1.828-1.37 2.133.305 2.438 1.676.305 4.42 2.59 4.42 5.181v3.048H3.047A3.056 3.056 0 000 13.714v15.238A3.056 3.056 0 003.048 32h18.285a3.056 3.056 0 003.048-3.048V13.714a3.056 3.056 0 00-3.048-3.047zM12.19 24.533a3.056 3.056 0 01-3.047-3.047 3.056 3.056 0 013.047-3.048 3.056 3.056 0 013.048 3.048 3.056 3.056 0 01-3.048 3.047z',
+  ],
+} as const;
 
 export type ControlButtonProps = {
   class?: string;
@@ -220,13 +250,9 @@ export type ControlsProps = {
   children?: Child;
 };
 
-const Icon = ({ path }: { path: string }) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
-    aria-hidden="true"
-  >
-    <path d={path} />
+const Icon = ({ name }: { name: keyof typeof icons }) => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox={icons[name][0]}>
+    <path d={icons[name][1]} />
   </svg>
 );
 
@@ -253,6 +279,8 @@ export function Controls({
   children,
 }: ControlsProps) {
   const store = useFlowStore();
+  useFlowSelector(store, (state) => state.props.ariaLabelConfig);
+  const labels = store.ariaLabels;
   const locked = useFlowSelector(store, (state) => state.locked);
   const atMin = useFlowSelector(
     store,
@@ -263,15 +291,15 @@ export function Controls({
     (state) => state.viewport.zoom >= (state.props.maxZoom ?? 2)
   );
   const zoomIn = useCallback(() => {
-    store.instance.zoomIn({ duration: 150 });
+    void store.instance.zoomIn({ duration: 150 });
     onZoomIn?.();
   }, [store, onZoomIn]);
   const zoomOut = useCallback(() => {
-    store.instance.zoomOut({ duration: 150 });
+    void store.instance.zoomOut({ duration: 150 });
     onZoomOut?.();
   }, [store, onZoomOut]);
   const fitView = useCallback(() => {
-    store.fitView({ duration: 150, ...fitViewOptions });
+    void store.fitView({ duration: 150, ...fitViewOptions });
     onFitView?.();
   }, [store, fitViewOptions, onFitView]);
   const toggleInteractive = useCallback(() => {
@@ -283,49 +311,50 @@ export function Controls({
       position={position}
       class={cx('react-flow__controls', orientation, classProp, className)}
       data-testid="rf__controls"
+      aria-label={labels['controls.ariaLabel']}
       {...(style ? { style } : {})}
     >
       {showZoom ? (
         <>
           <ControlButton
             class="react-flow__controls-zoomin"
-            title="Zoom in"
-            aria-label="Zoom in"
+            title={labels['controls.zoomIn.ariaLabel']}
+            aria-label={labels['controls.zoomIn.ariaLabel']}
             disabled={atMax}
             onClick={zoomIn}
           >
-            <Icon path={icons.plus} />
+            <Icon name="plus" />
           </ControlButton>
           <ControlButton
             class="react-flow__controls-zoomout"
-            title="Zoom out"
-            aria-label="Zoom out"
+            title={labels['controls.zoomOut.ariaLabel']}
+            aria-label={labels['controls.zoomOut.ariaLabel']}
             disabled={atMin}
             onClick={zoomOut}
           >
-            <Icon path={icons.minus} />
+            <Icon name="minus" />
           </ControlButton>
         </>
       ) : null}
       {showFitView ? (
         <ControlButton
           class="react-flow__controls-fitview"
-          title="Fit view"
-          aria-label="Fit view"
+          title={labels['controls.fitView.ariaLabel']}
+          aria-label={labels['controls.fitView.ariaLabel']}
           onClick={fitView}
         >
-          <Icon path={icons.fit} />
+          <Icon name="fit" />
         </ControlButton>
       ) : null}
       {showInteractive ? (
         <ControlButton
           class="react-flow__controls-interactive"
-          title="Toggle interactivity"
-          aria-label="Toggle interactivity"
+          title={labels['controls.interactive.ariaLabel']}
+          aria-label={labels['controls.interactive.ariaLabel']}
           aria-pressed={locked ? 'true' : 'false'}
           onClick={toggleInteractive}
         >
-          <Icon path={locked ? icons.lock : icons.unlock} />
+          <Icon name={locked ? 'lock' : 'unlock'} />
         </ControlButton>
       ) : null}
       {children}
@@ -359,7 +388,93 @@ export type MiniMapProps = {
   className?: string;
   ariaLabel?: string;
   onClick?: (event: MouseEvent, position: { x: number; y: number }) => void;
+  onNodeClick?: (event: MouseEvent, node: Node) => void;
+  /** The component that draws a node: `MiniMapNode` by default. */
+  nodeComponent?: FC<MiniMapNodeProps>;
+  /** The line around the part in view. */
+  maskStrokeColor?: string;
+  /** @default 1 */
+  maskStrokeWidth?: number;
+  /** The margin around the nodes, in pixels of the map. @default 5 */
+  offsetScale?: number;
+  /** Dragging the map moves the view the other way. */
+  inversePan?: boolean;
+  /** How fast the wheel zooms. @default 1 */
+  zoomStep?: number;
 };
+
+export type MiniMapNodeProps = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  borderRadius: number;
+  class?: string;
+  className?: string;
+  color?: string;
+  shapeRendering: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  style?: CSSProperties;
+  selected: boolean;
+  onClick?: (event: MouseEvent, id: string) => void;
+};
+
+/** A node of the mini map: a rectangle. Pass a component of your own as `nodeComponent` to draw something else. */
+export const MiniMapNode = memo(
+  ({
+    id,
+    x,
+    y,
+    width,
+    height,
+    style,
+    color,
+    strokeColor,
+    strokeWidth,
+    class: classProp,
+    className,
+    borderRadius,
+    shapeRendering,
+    selected,
+    onClick,
+  }: MiniMapNodeProps) => {
+    const fill = color ?? style?.background ?? style?.backgroundColor;
+    const click = useMemo(
+      () =>
+        onClick &&
+        ((event: MouseEvent) => {
+          onClick(event, id);
+        }),
+      [onClick, id]
+    );
+    return (
+      <rect
+        class={cx(
+          'react-flow__minimap-node',
+          selected && 'selected',
+          classProp,
+          className
+        )}
+        x={x}
+        y={y}
+        rx={borderRadius}
+        ry={borderRadius}
+        width={width}
+        height={height}
+        // oxlint-disable-next-line react-perf/jsx-no-new-object-as-prop -- the component is memoized
+        style={{
+          ...(fill === undefined ? {} : { fill: String(fill) }),
+          ...(strokeColor === undefined ? {} : { stroke: strokeColor }),
+          ...(strokeWidth === undefined ? {} : { strokeWidth }),
+        }}
+        shape-rendering={shapeRendering}
+        onClick={click}
+      />
+    );
+  }
+);
 
 const attribute = (value: NodeAttribute<string> | undefined, node: Node) =>
   typeof value === 'function' ? value(node) : value;
@@ -398,8 +513,15 @@ export function MiniMap({
   style,
   class: classProp,
   className,
-  ariaLabel = 'Mini map',
+  ariaLabel,
   onClick,
+  onNodeClick,
+  nodeComponent: NodeComponent = MiniMapNode,
+  maskStrokeColor,
+  maskStrokeWidth,
+  offsetScale = 5,
+  inversePan = false,
+  zoomStep = 1,
 }: MiniMapProps) {
   const store = useFlowStore();
   const lookup = useFlowSelector(store, (state) => state.nodeLookup);
@@ -425,7 +547,7 @@ export function MiniMap({
   // how many units of the flow one pixel of the map shows
   const scale =
     Math.max(bounds.width / elementWidth, bounds.height / elementHeight) || 1;
-  const offset = 5 * scale;
+  const offset = offsetScale * scale;
   const x = bounds.x - (scale * elementWidth - bounds.width) / 2 - offset;
   const y = bounds.y - (scale * elementHeight - bounds.height) / 2 - offset;
   const width = scale * elementWidth + offset * 2;
@@ -439,11 +561,12 @@ export function MiniMap({
       event.preventDefault();
       const box = boxOf(event, elementWidth, elementHeight);
       // a pixel of the map is this many pixels of the view
-      const ratio = (width / box.width) * store.state.viewport.zoom;
+      const ratio =
+        (width / box.width) * store.state.viewport.zoom * (inversePan ? -1 : 1);
       let last = { x: event.clientX, y: event.clientY };
       const move = (moveEvent: PointerEvent) => {
         const current = store.state.viewport;
-        store.setViewport(
+        void store.setViewport(
           {
             ...current,
             x: current.x - (moveEvent.clientX - last.x) * ratio,
@@ -461,7 +584,7 @@ export function MiniMap({
       document.addEventListener('pointermove', move);
       document.addEventListener('pointerup', up);
     },
-    [store, pannable, width, elementWidth, elementHeight]
+    [store, pannable, inversePan, width, elementWidth, elementHeight]
   );
   const onWheel = useCallback(
     (event: WheelEvent) => {
@@ -469,15 +592,16 @@ export function MiniMap({
         return;
       }
       event.preventDefault();
-      store.zoomTo(
+      void store.zoomTo(
         store.state.viewport.zoom *
           2 **
             (-event.deltaY *
               (event.deltaMode === 1 ? 0.05 : 0.002) *
-              (event.ctrlKey ? 10 : 1))
+              zoomStep *
+              (event.ctrlKey && isMacOs() ? 10 : 1))
       );
     },
-    [store, zoomable]
+    [store, zoomable, zoomStep]
   );
   const onMapClick = useMemo(
     () =>
@@ -494,16 +618,58 @@ export function MiniMap({
   const panelStyle = useMemo(
     () => ({
       ...style,
-      ...(bgColor === undefined ? {} : { backgroundColor: bgColor }),
+      ...(bgColor === undefined
+        ? {}
+        : { '--xy-minimap-background-color-props': bgColor }),
+      ...(maskColor === undefined
+        ? {}
+        : { '--xy-minimap-mask-background-color-props': maskColor }),
+      ...(maskStrokeColor === undefined
+        ? {}
+        : { '--xy-minimap-mask-stroke-color-props': maskStrokeColor }),
+      ...(maskStrokeWidth === undefined
+        ? {}
+        : { '--xy-minimap-mask-stroke-width-props': maskStrokeWidth * scale }),
+      ...(typeof nodeColor === 'string'
+        ? { '--xy-minimap-node-background-color-props': nodeColor }
+        : {}),
+      ...(typeof nodeStrokeColor === 'string'
+        ? { '--xy-minimap-node-stroke-color-props': nodeStrokeColor }
+        : {}),
+      '--xy-minimap-node-stroke-width-props': nodeStrokeWidth,
       width: `${elementWidth}px`,
       height: `${elementHeight}px`,
     }),
-    [style, bgColor, elementWidth, elementHeight]
+    [
+      style,
+      bgColor,
+      maskColor,
+      maskStrokeColor,
+      maskStrokeWidth,
+      scale,
+      nodeColor,
+      nodeStrokeColor,
+      nodeStrokeWidth,
+      elementWidth,
+      elementHeight,
+    ]
   );
-  const maskStyle = useMemo(
-    () => (maskColor === undefined ? undefined : { fill: maskColor }),
-    [maskColor]
+  const onMapNodeClick = useMemo(
+    () =>
+      onNodeClick &&
+      ((event: MouseEvent, id: string) => {
+        const clicked = store.state.nodeLookup.get(id);
+        if (clicked) {
+          onNodeClick(event, clicked.node);
+        }
+      }),
+    [store, onNodeClick]
   );
+  // Chrome draws the small rectangles sharper this way
+  const shapeRendering =
+    typeof globalThis === 'undefined' || 'chrome' in globalThis
+      ? 'crispEdges'
+      : 'geometricPrecision';
 
   return (
     <Panel
@@ -519,7 +685,7 @@ export function MiniMap({
         viewBox={`${x} ${y} ${width} ${height}`}
         class="react-flow__minimap-svg"
         role="img"
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? store.ariaLabels['minimap.ariaLabel']}
         onPointerDown={onPointerDown}
         onWheel={onWheel}
         onClick={onMapClick}
@@ -533,28 +699,24 @@ export function MiniMap({
           }) => {
             const fill = attribute(nodeColor, node);
             const stroke = attribute(nodeStrokeColor, node);
+            const nodeClass = attribute(nodeClassName, node);
             return (
-              <rect
+              <NodeComponent
                 key={node.id}
-                class={cx(
-                  'react-flow__minimap-node',
-                  node.selected === true && 'selected',
-                  attribute(nodeClassName, node)
-                )}
+                id={node.id}
                 x={positionAbsolute.x}
                 y={positionAbsolute.y}
                 width={nodeWidth}
                 height={nodeHeight}
-                rx={nodeBorderRadius}
-                ry={nodeBorderRadius}
-                stroke-width={
-                  stroke === undefined ? undefined : nodeStrokeWidth
-                }
-                // oxlint-disable-next-line react-perf/jsx-no-new-object-as-prop -- one object for each node of the loop: there is no scope to keep it in
-                style={{
-                  ...(fill === undefined ? {} : { fill }),
-                  ...(stroke === undefined ? {} : { stroke }),
-                }}
+                borderRadius={nodeBorderRadius}
+                shapeRendering={shapeRendering}
+                selected={node.selected === true}
+                strokeWidth={nodeStrokeWidth}
+                {...(node.style ? { style: node.style } : {})}
+                {...(nodeClass === undefined ? {} : { className: nodeClass })}
+                {...(fill === undefined ? {} : { color: fill })}
+                {...(stroke === undefined ? {} : { strokeColor: stroke })}
+                {...(onMapNodeClick ? { onClick: onMapNodeClick } : {})}
               />
             );
           }
@@ -564,7 +726,6 @@ export function MiniMap({
           d={`M${x - offset},${y - offset}h${width + offset * 2}v${height + offset * 2}h${-width - offset * 2}z M${view.x},${view.y}h${view.width}v${view.height}h${-view.width}z`}
           fill-rule="evenodd"
           pointer-events="none"
-          style={maskStyle}
         />
       </svg>
     </Panel>

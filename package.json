@@ -1,7 +1,7 @@
 {
   "name": "hono-xyflow",
   "version": "0.0.1",
-  "description": "Node-based UIs for Hono: flow charts, diagrams and editors. A port of React Flow (@xyflow/react) for hono/jsx, with no other dependency.",
+  "description": "Node-based UIs for Hono: flow charts, diagrams and workflow editors, built on hono/jsx with no other dependency.",
   "keywords": [
     "diagram",
     "flow",

@@ -1,4 +1,11 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'hono/jsx';
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'hono/jsx';
 import {
   getHandleEndpoint,
   useFlowSelector,
@@ -13,7 +20,8 @@ import {
   getSmoothStepPath,
   getStraightPath,
 } from '../utils/index.js';
-import type { Child } from 'hono/jsx';
+import { createPortal } from 'hono/jsx/dom';
+import type { Child, Context } from 'hono/jsx';
 import type {
   CSSProperties,
   Edge,
@@ -22,6 +30,7 @@ import type {
   EdgeProps,
   EdgeTypes,
   InternalNode,
+  ZIndexMode,
 } from '../types/index.js';
 
 type EdgeLabelProps = Pick<
@@ -306,51 +315,54 @@ const markerUrl = (marker: EdgeMarkerType | undefined, flowId: string) => {
 function MarkerDefinitions({
   markers,
   flowId,
+  defaultColor,
 }: {
   markers: EdgeMarker[];
   flowId: string;
+  /** The color of the markers that have none; `null` leaves it to the stylesheet. */
+  defaultColor: string | null;
 }) {
   if (markers.length === 0) {
     return null;
   }
   return (
-    <defs>
-      {markers.map((marker) => {
-        const closed = marker.type === MarkerType.ArrowClosed;
-        // oxlint-disable-next-line react-perf/jsx-no-new-object-as-prop -- one object for each marker of the loop: there is no scope to keep it in
-        const colors =
-          marker.color === undefined
-            ? {}
-            : {
-                stroke: marker.color,
-                ...(closed ? { fill: marker.color } : {}),
-              };
-        return (
-          <marker
-            key={getMarkerId(marker, flowId)}
-            id={getMarkerId(marker, flowId)}
-            class="react-flow__arrowhead"
-            markerWidth={marker.width ?? 12.5}
-            markerHeight={marker.height ?? 12.5}
-            viewBox="-10 -10 20 20"
-            markerUnits={marker.markerUnits ?? 'strokeWidth'}
-            orient={marker.orient ?? 'auto-start-reverse'}
-            refX="0"
-            refY="0"
-          >
-            <polyline
-              class={closed ? 'arrowclosed' : 'arrow'}
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width={marker.strokeWidth ?? 1}
-              fill={closed ? undefined : 'none'}
-              points={closed ? '-5,-4 0,0 -5,4 -5,-4' : '-5,-4 0,0 -5,4'}
-              style={colors}
-            />
-          </marker>
-        );
-      })}
-    </defs>
+    <svg class="react-flow__marker" aria-hidden="true">
+      <defs>
+        {markers.map((marker) => {
+          const closed = marker.type === MarkerType.ArrowClosed;
+          const color = marker.color ?? defaultColor;
+          // oxlint-disable-next-line react-perf/jsx-no-new-object-as-prop -- one object for each marker of the loop: there is no scope to keep it in
+          const colors =
+            color === null
+              ? {}
+              : { stroke: color, ...(closed ? { fill: color } : {}) };
+          return (
+            <marker
+              key={getMarkerId(marker, flowId)}
+              id={getMarkerId(marker, flowId)}
+              class="react-flow__arrowhead"
+              markerWidth={marker.width ?? 12.5}
+              markerHeight={marker.height ?? 12.5}
+              viewBox="-10 -10 20 20"
+              markerUnits={marker.markerUnits ?? 'strokeWidth'}
+              orient={marker.orient ?? 'auto-start-reverse'}
+              refX="0"
+              refY="0"
+            >
+              <polyline
+                class={closed ? 'arrowclosed' : 'arrow'}
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width={marker.strokeWidth ?? 1}
+                fill={closed ? undefined : 'none'}
+                points={closed ? '-5,-4 0,0 -5,4 -5,-4' : '-5,-4 0,0 -5,4'}
+                style={colors}
+              />
+            </marker>
+          );
+        })}
+      </defs>
+    </svg>
   );
 }
 
@@ -367,6 +379,12 @@ type EdgeWrapperProps = {
   selectable: boolean;
   focusable: boolean;
   flowId: string;
+  /** Where it is stacked, among the edges and the nodes. */
+  zIndex: number;
+  noPanClassName: string;
+  describedBy: string | undefined;
+  /** Whether a click on it is listened to: an edge that is neither selected nor clicked lets the pointer through. */
+  clickable: boolean;
   /** Which ends can be dragged to another handle. */
   reconnectable: boolean | 'source' | 'target';
   reconnectRadius: number;
@@ -405,10 +423,22 @@ const EdgeWrapper = memo(
     selectable,
     focusable,
     flowId,
+    zIndex,
+    noPanClassName,
+    describedBy,
+    clickable,
     reconnectable,
     reconnectRadius,
     reconnecting,
   }: EdgeWrapperProps) => {
+    // the pointer is over an end that can be dragged to another handle
+    const [updating, setUpdating] = useState(false);
+    const startUpdating = useCallback(() => {
+      setUpdating(true);
+    }, []);
+    const stopUpdating = useCallback(() => {
+      setUpdating(false);
+    }, []);
     // an edge to a node that does not exist (yet) is not drawn
     if (!source || !target || reconnecting) {
       return null;
@@ -459,52 +489,88 @@ const EdgeWrapper = memo(
       ...(edge.pathOptions ? { pathOptions: edge.pathOptions } : {}),
     };
     return (
-      <g
-        class={cx(
-          'react-flow__edge',
-          `react-flow__edge-${type}`,
-          edge.className,
-          edge.selected === true && 'selected',
-          edge.animated === true && 'animated',
-          selectable && 'selectable'
-        )}
-        data-id={edge.id}
-        tabindex={focusable ? 0 : undefined}
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- an edge is a group of SVG shapes; no element says that
-        role="group"
-        aria-roledescription="edge"
-        aria-label={
-          edge.ariaLabel ?? `Edge from ${edge.source} to ${edge.target}`
-        }
-      >
-        <Component {...props} />
-        {(['source', 'target'] as const).map((end) => {
-          if (reconnectable !== true && reconnectable !== end) {
-            return null;
+      // each edge has an SVG of its own, so that it can be stacked among the nodes
+      // oxlint-disable-next-line react-perf/jsx-no-new-object-as-prop -- the component is memoized: it renders when the edge changes
+      <svg style={{ zIndex }}>
+        <g
+          class={cx(
+            'react-flow__edge',
+            `react-flow__edge-${type}`,
+            edge.className,
+            // an edge is clicked, not dragged: a press on it does not pan the view
+            noPanClassName,
+            edge.selected === true && 'selected',
+            edge.animated === true && 'animated',
+            !selectable && !clickable && 'inactive',
+            updating && 'updating',
+            selectable && 'selectable'
+          )}
+          data-id={edge.id}
+          tabindex={focusable ? 0 : undefined}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- an edge is a group of SVG shapes; no element says that
+          role="group"
+          aria-roledescription="edge"
+          aria-describedby={describedBy}
+          aria-label={
+            edge.ariaLabel ?? `Edge from ${edge.source} to ${edge.target}`
           }
-          const point = end === 'source' ? from : to;
-          const [centerX, centerY] = anchorCenter(
-            point.x,
-            point.y,
-            point.position,
-            reconnectRadius
-          );
-          return (
-            <circle
-              key={end}
-              class={`react-flow__edgeupdater react-flow__edgeupdater-${end}`}
-              cx={centerX}
-              cy={centerY}
-              r={reconnectRadius}
-              stroke="transparent"
-              fill="transparent"
-            />
-          );
-        })}
-      </g>
+        >
+          <Component {...props} />
+          {(['source', 'target'] as const).map((end) => {
+            if (reconnectable !== true && reconnectable !== end) {
+              return null;
+            }
+            const point = end === 'source' ? from : to;
+            const [centerX, centerY] = anchorCenter(
+              point.x,
+              point.y,
+              point.position,
+              reconnectRadius
+            );
+            return (
+              <circle
+                key={end}
+                class={`react-flow__edgeupdater react-flow__edgeupdater-${end}`}
+                onMouseEnter={startUpdating}
+                onMouseOut={stopUpdating}
+                cx={centerX}
+                cy={centerY}
+                r={reconnectRadius}
+                stroke="transparent"
+                fill="transparent"
+              />
+            );
+          })}
+        </g>
+      </svg>
     );
   }
 );
+
+/**
+ * Where an edge is stacked: above the others when it is selected, and at the level of its nodes when they are
+ * inside a parent or selected, so that it is not drawn under the parent.
+ */
+export function getElevatedEdgeZIndex(
+  edge: Pick<Edge, 'selected' | 'zIndex'>,
+  source: InternalNode,
+  target: InternalNode,
+  elevateOnSelect: boolean,
+  zIndexMode: ZIndexMode
+): number {
+  const zIndex = edge.zIndex ?? 0;
+  if (zIndexMode === 'manual') {
+    return zIndex;
+  }
+  const level = ({ node, z }: InternalNode) =>
+    node.parentId !== undefined || (elevateOnSelect && node.selected === true)
+      ? z
+      : 0;
+  return (
+    (elevateOnSelect && edge.selected === true ? zIndex + 1000 : zIndex) +
+    Math.max(level(source), level(target))
+  );
+}
 
 function connectionPath(
   type: ConnectionLineType,
@@ -534,7 +600,7 @@ const validity = (isValid: boolean | null) => {
   return isValid ? 'valid' : 'invalid';
 };
 
-function ConnectionLine() {
+export function ConnectionLine() {
   const store = useFlowStore();
   const connection = useFlowSelector(store, (state) => state.connection);
   const type = useFlowSelector(
@@ -545,26 +611,78 @@ function ConnectionLine() {
     store,
     (state) => state.props.connectionLineStyle
   );
+  const containerStyle = useFlowSelector(
+    store,
+    (state) => state.props.connectionLineContainerStyle
+  );
+  const Custom = useFlowSelector(
+    store,
+    (state) => state.props.connectionLineComponent
+  );
+  const fromNode = useFlowSelector(store, (state) =>
+    state.connection
+      ? state.nodeLookup.get(state.connection.fromNodeId)
+      : undefined
+  );
+  const toNode = useFlowSelector(store, (state) =>
+    state.connection?.toHandle
+      ? state.nodeLookup.get(state.connection.toHandle.nodeId)
+      : undefined
+  );
   if (!connection) {
     return null;
   }
-  const [path] = connectionPath(type, {
-    sourceX: connection.from.x,
-    sourceY: connection.from.y,
-    sourcePosition: connection.fromPosition,
-    targetX: connection.to.x,
-    targetY: connection.to.y,
-    targetPosition: connection.toPosition,
-  });
-  return (
-    <g class={cx('react-flow__connection', validity(connection.isValid))}>
+  const status = validity(connection.isValid);
+  const line = () => {
+    if (Custom && fromNode) {
+      return (
+        <Custom
+          connectionLineType={type}
+          {...(style ? { connectionLineStyle: style } : {})}
+          fromNode={fromNode}
+          // oxlint-disable-next-line react-perf/jsx-no-new-object-as-prop -- the line renders with every move of the pointer anyway
+          fromHandle={{
+            nodeId: connection.fromNodeId,
+            id: connection.fromHandleId,
+            type: connection.fromType,
+          }}
+          fromX={connection.from.x}
+          fromY={connection.from.y}
+          toX={connection.to.x}
+          toY={connection.to.y}
+          fromPosition={connection.fromPosition}
+          toPosition={connection.toPosition}
+          connectionStatus={status ?? null}
+          toNode={toNode ?? null}
+          toHandle={connection.toHandle}
+          pointer={connection.pointer}
+        />
+      );
+    }
+    const [path] = connectionPath(type, {
+      sourceX: connection.from.x,
+      sourceY: connection.from.y,
+      sourcePosition: connection.fromPosition,
+      targetX: connection.to.x,
+      targetY: connection.to.y,
+      targetPosition: connection.toPosition,
+    });
+    return (
       <path
         d={path}
         fill="none"
         class="react-flow__connection-path"
         style={style}
       />
-    </g>
+    );
+  };
+  return (
+    <svg
+      class="react-flow__connectionline react-flow__container"
+      style={containerStyle}
+    >
+      <g class={cx('react-flow__connection', status)}>{line()}</g>
+    </svg>
   );
 }
 
@@ -617,7 +735,7 @@ function visibleEdges(state: FlowState): string | null {
   return ids.join('\n');
 }
 
-/** Renders the edges, in one SVG. Memoized like the nodes: moving the viewport does not render it. */
+/** Renders the edges, each in an SVG of its own. Memoized like the nodes: moving the viewport does not render it. */
 export const EdgeRenderer = memo(() => {
   const store = useFlowStore();
   const edges = useFlowSelector(store, (state) => state.edges);
@@ -633,7 +751,28 @@ export const EdgeRenderer = memo(() => {
   );
   const elevate = useFlowSelector(
     store,
-    (state) => state.props.elevateEdgesOnSelect ?? false
+    (state) => state.props.elevateEdgesOnSelect ?? true
+  );
+  const zIndexMode = useFlowSelector(
+    store,
+    (state) => state.props.zIndexMode ?? 'basic'
+  );
+  const noPanClassName = useFlowSelector(
+    store,
+    (state) => state.props.noPanClassName ?? 'nopan'
+  );
+  const defaultMarkerColor = useFlowSelector(store, (state) =>
+    state.props.defaultMarkerColor === undefined
+      ? '#b1b1b7'
+      : state.props.defaultMarkerColor
+  );
+  const keyboard = useFlowSelector(
+    store,
+    (state) => state.props.disableKeyboardA11y !== true
+  );
+  const clickable = useFlowSelector(
+    store,
+    (state) => state.props.onEdgeClick !== undefined
   );
   // ends can be dragged when the flow says what to do with them
   const canReconnect = useFlowSelector(
@@ -672,22 +811,16 @@ export const EdgeRenderer = memo(() => {
     return [...byId.values()];
   }, [edges, defaults, flowId]);
 
-  // All the edges are in one SVG, so what is drawn over what is their order in it.
-  const level = (edge: Edge) =>
-    (edge.zIndex ?? defaults?.zIndex ?? 0) +
-    (elevate && edge.selected === true ? 1000 : 0);
-  const ordered = edges.some((edge) => level(edge) !== 0)
-    ? edges
-        .map((edge, index) => ({ edge, index }))
-        .toSorted((a, b) => level(a.edge) - level(b.edge) || a.index - b.index)
-        .map((item) => item.edge)
-    : edges;
   const shown = visible === null ? undefined : new Set(visible.split('\n'));
 
   return (
-    <svg class="react-flow__edges">
-      <MarkerDefinitions markers={markers} flowId={flowId} />
-      {ordered.map((edge) => {
+    <div class="react-flow__edges">
+      <MarkerDefinitions
+        markers={markers}
+        flowId={flowId}
+        defaultColor={defaultMarkerColor}
+      />
+      {edges.map((edge) => {
         if (
           (edge.hidden ?? defaults?.hidden) === true ||
           (shown && !shown.has(edge.id))
@@ -696,13 +829,41 @@ export const EdgeRenderer = memo(() => {
         }
         const requested = edge.type ?? defaults?.type ?? 'default';
         const Component = edgeTypes?.[requested] ?? builtinEdges.get(requested);
+        if (!Component) {
+          store.error(
+            '011',
+            `Edge type "${requested}" not found. Using fallback type "default".`
+          );
+        }
+        const source = lookup.get(edge.source);
+        const target = lookup.get(edge.target);
         return (
           <EdgeWrapper
             key={edge.id}
             edge={edge}
             defaults={defaults}
-            source={lookup.get(edge.source)}
-            target={lookup.get(edge.target)}
+            source={source}
+            target={target}
+            zIndex={
+              source && target
+                ? getElevatedEdgeZIndex(
+                    defaults?.zIndex === undefined
+                      ? edge
+                      : { zIndex: defaults.zIndex, ...edge },
+                    source,
+                    target,
+                    elevate,
+                    zIndexMode
+                  )
+                : 0
+            }
+            noPanClassName={noPanClassName}
+            clickable={clickable}
+            describedBy={
+              focusable && keyboard
+                ? `react-flow__edge-desc-${store.id}`
+                : undefined
+            }
             Component={Component ?? BezierEdge}
             type={Component ? requested : 'default'}
             selectable={store.isSelectable(
@@ -722,8 +883,7 @@ export const EdgeRenderer = memo(() => {
           />
         );
       })}
-      <ConnectionLine />
-    </svg>
+    </div>
   );
 });
 
@@ -744,23 +904,101 @@ const nextPortalId = () => {
 export function usePortal(
   kind: 'labels' | 'viewport' | 'toolbar',
   children: Child | undefined
-) {
+): Child {
   const store = useFlowStore();
   const [id] = useState(nextPortalId);
+  const target = useFlowSelector(store, (state) => state.portalTargets[kind]);
+  const direct = useFlowSelector(store, (state) => state.portalsDirect);
+  const portal = direct && target !== null;
   // children are new objects on every render: hand them over each time
   useLayoutEffect(() => {
-    store.setPortal(kind, id, children ?? null);
+    if (!portal) {
+      store.setPortal(kind, id, children ?? null);
+    } else if (store.state.portals[kind].has(id)) {
+      store.setPortal(kind, id);
+    }
   });
   useLayoutEffect(
     () => () => {
-      store.setPortal(kind, id);
+      if (store.state.portals[kind].has(id)) {
+        store.setPortal(kind, id);
+      }
     },
     [store, kind, id]
   );
+  if (!portal || children === undefined || children === null) {
+    return null;
+  }
+  // rendered from here, the content keeps the contexts of where it is written
+  const Namespace = store.namespace;
+  return createPortal(
+    Namespace ? (
+      <Namespace.Provider value="">{children}</Namespace.Provider>
+    ) : (
+      children
+    ),
+    target
+  );
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+/** The namespace context, read from an `<svg>` element `hono/jsx/dom` has rendered: it wraps the children in its provider. */
+function namespaceOf(element: unknown): Context<string> | undefined {
+  if (!isRecord(element) || !isRecord(element.props)) {
+    return undefined;
+  }
+  const { children } = element.props;
+  const first: unknown = Array.isArray(children) ? children[0] : undefined;
+  if (!isRecord(first)) {
+    return undefined;
+  }
+  const { tag } = first;
+  if (
+    typeof tag === 'function' &&
+    'values' in tag &&
+    Array.isArray(tag.values) &&
+    tag.values[0] === '' &&
+    'Provider' in tag
+  ) {
+    // oxlint-disable-next-line typescript/consistent-type-assertions, typescript/no-unsafe-type-assertion -- checked just above to be the context of the namespace
+    return tag as unknown as Context<string>;
+  }
+  return undefined;
+}
+
+const probeStyle = { display: 'none' };
+
+/**
+ * Finds the namespace context, with an `<svg>` that shows nothing. Until it is found, and if a version of Hono
+ * keeps it elsewhere, the content of portals is rendered by `PortalOutlet`, without the contexts of where it is written.
+ */
+export const NamespaceProbe = memo(() => {
+  const store = useFlowStore();
+  const probe = useMemo(
+    () => (
+      <svg class="react-flow__probe" aria-hidden="true" style={probeStyle} />
+    ),
+    []
+  );
+  useLayoutEffect(() => {
+    const namespace = namespaceOf(probe);
+    if (namespace) {
+      store.setNamespace(namespace);
+    }
+  }, [store, probe]);
+  return probe;
+});
 
 // oxlint-disable-next-line react/jsx-no-useless-fragment -- the content is any renderable; the fragment makes it a component's return value, and the component gives it a key
 const PortalSlot = ({ children }: { children?: Child }) => <>{children}</>;
+
+const portalClasses = {
+  labels: 'react-flow__edgelabel-renderer',
+  viewport: 'react-flow__viewport-portal',
+  toolbar: 'react-flow__toolbars',
+};
 
 /** Where the content of `EdgeLabelRenderer` or `ViewportPortal` is rendered: an HTML layer of the viewport. */
 export function PortalOutlet({
@@ -770,17 +1008,25 @@ export function PortalOutlet({
 }) {
   const store = useFlowStore();
   const contents = useFlowSelector(store, (state) => state.portals[kind]);
-  const classes = {
-    labels: 'react-flow__edgelabel-renderer',
-    viewport: 'react-flow__viewport-portal',
-    toolbar: 'react-flow__toolbars',
-  };
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    store.setPortalTarget(kind, ref.current);
+    return () => {
+      store.setPortalTarget(kind, null);
+    };
+  }, [store, kind]);
   return (
-    <div class={classes[kind]}>
-      {[...contents].map(([id, content]) => (
-        <PortalSlot key={id}>{content}</PortalSlot>
-      ))}
-    </div>
+    <>
+      {contents.size > 0 ? (
+        <div class={portalClasses[kind]}>
+          {[...contents].map(([id, content]) => (
+            <PortalSlot key={id}>{content}</PortalSlot>
+          ))}
+        </div>
+      ) : null}
+      {/* what portals render into: nothing is rendered in it from here */}
+      <div ref={ref} class={portalClasses[kind]} />
+    </>
   );
 }
 
@@ -796,12 +1042,106 @@ export function PortalOutlet({
  * </EdgeLabelRenderer>
  */
 export function EdgeLabelRenderer({ children }: { children?: Child }) {
-  usePortal('labels', children);
-  return null;
+  return usePortal('labels', children);
 }
 
 /** Renders its children in the viewport, in flow coordinates: they pan and zoom with the nodes. */
 export function ViewportPortal({ children }: { children?: Child }) {
-  usePortal('viewport', children);
-  return null;
+  return usePortal('viewport', children);
+}
+
+export type EdgeToolbarProps = {
+  /** The edge the toolbar belongs to. */
+  edgeId: string;
+  /** Where it is, in the flow: the `labelX` and `labelY` a path function returns, for the middle of the edge. */
+  x: number;
+  y: number;
+  /** Which side of the toolbar is at `x`. @default 'center' */
+  alignX?: 'left' | 'center' | 'right';
+  /** @default 'center' */
+  alignY?: 'top' | 'center' | 'bottom';
+  /** Shows the toolbar whether the edge is selected or not. */
+  isVisible?: boolean;
+  class?: string;
+  className?: string;
+  style?: CSSProperties;
+  children?: Child;
+};
+
+const alignPercent = { left: 0, top: 0, center: 50, right: 100, bottom: 100 };
+
+/**
+ * A toolbar at an edge, shown while the edge is selected. It keeps its size when the view zooms.
+ * Render it from a custom edge.
+ *
+ * @example
+ * function ButtonEdge(props: EdgeProps) {
+ *   const [path, labelX, labelY] = getBezierPath(props)
+ *   return (
+ *     <>
+ *       <BaseEdge path={path} />
+ *       <EdgeToolbar edgeId={props.id} x={labelX} y={labelY}>
+ *         <button onClick={remove}>Delete</button>
+ *       </EdgeToolbar>
+ *     </>
+ *   )
+ * }
+ */
+export function EdgeToolbar({
+  edgeId,
+  x,
+  y,
+  alignX = 'center',
+  alignY = 'center',
+  isVisible,
+  class: classProp,
+  className,
+  style,
+  children,
+}: EdgeToolbarProps) {
+  const store = useFlowStore();
+  const edge = useFlowSelector(store, (state) =>
+    state.edges.find((item) => item.id === edgeId)
+  );
+  const zoom = useFlowSelector(store, (state) => state.viewport.zoom);
+  const source = useFlowSelector(store, (state) =>
+    edge ? state.nodeLookup.get(edge.source) : undefined
+  );
+  const target = useFlowSelector(store, (state) =>
+    edge ? state.nodeLookup.get(edge.target) : undefined
+  );
+  const elevate = useFlowSelector(
+    store,
+    (state) => state.props.elevateEdgesOnSelect ?? true
+  );
+  const zIndexMode = useFlowSelector(
+    store,
+    (state) => state.props.zIndexMode ?? 'basic'
+  );
+  const active = edge !== undefined && (isVisible ?? edge.selected === true);
+  // at the level of its edge: the labels come after the edges, so it is over the edge and under the nodes of that level
+  const zIndex =
+    edge && source && target
+      ? getElevatedEdgeZIndex(edge, source, target, elevate, zIndexMode)
+      : (edge?.zIndex ?? 0);
+  return usePortal(
+    'labels',
+    active ? (
+      <div
+        class={cx('react-flow__edge-toolbar', classProp, className)}
+        data-id={edgeId}
+        // oxlint-disable-next-line react-perf/jsx-no-new-object-as-prop -- handed to the store on every render anyway
+        style={{
+          position: 'absolute',
+          transform: `translate(${x}px, ${y}px) scale(${1 / zoom}) translate(${-alignPercent[alignX]}%, ${-alignPercent[alignY]}%)`,
+          zIndex,
+          pointerEvents: 'all',
+          transformOrigin: '0 0',
+          ...style,
+        }}
+      >
+        {children}
+      </div>
+    ) : undefined
+  );
 }

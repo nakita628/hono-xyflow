@@ -5,23 +5,28 @@ import {
   useRef,
   useState,
 } from 'hono/jsx';
-import type { Child } from 'hono/jsx';
-import { Position } from '../types/index.js';
+import type { Child, Context } from 'hono/jsx';
+import { Position, defaultAriaLabelConfig } from '../types/index.js';
 import {
+  EdgeChangeset,
+  NodeChangeset,
   applyEdgeChanges,
   applyNodeChanges,
   clamp,
+  clampPosition,
   clampViewport,
   getElementsDiffChanges,
   getInternalNodesBounds,
   getOverlappingArea,
   getViewportForBounds,
+  interpolateViewport,
   pointToFlow,
   pointToView,
   snapPosition,
 } from '../utils/index.js';
 import type { FlowInstance, FlowProps } from '../types/flow.js';
 import type {
+  AriaLabelConfig,
   ConnectionState,
   Edge,
   EdgeChange,
@@ -32,8 +37,10 @@ import type {
   Node,
   NodeChange,
   NodeDimensionChange,
+  Padding,
   Rect,
   Viewport,
+  ViewportHelperOptions,
   XYPosition,
 } from '../types/index.js';
 
@@ -50,6 +57,14 @@ export type FlowState = {
   selectionRect: Rect | null;
   /** Whether the view is being dragged. */
   paneDragging: boolean;
+  /** Whether the key that draws a selection box is held. */
+  selectionKeyPressed: boolean;
+  /** Whether the key that makes dragging and scrolling pan the view is held. */
+  panActivationKeyPressed: boolean;
+  /** A selection box selected nodes: the rectangle around them is shown, and drags them together. */
+  nodesSelectionActive: boolean;
+  /** What a screen reader is told just now. */
+  ariaLiveMessage: string;
   /** Set by the lock button of `Controls`: nothing can be dragged, connected or selected. */
   locked: boolean;
   /** What `EdgeLabelRenderer` and `ViewportPortal` were given to render, by the id of each of them. */
@@ -58,6 +73,14 @@ export type FlowState = {
     viewport: Map<number, Child>;
     toolbar: Map<number, Child>;
   };
+  /** The elements portals render into, once they are on the page. */
+  portalTargets: {
+    labels: HTMLElement | null;
+    viewport: HTMLElement | null;
+    toolbar: HTMLElement | null;
+  };
+  /** Whether content can be rendered into those elements from where it is written, so that it keeps its contexts. */
+  portalsDirect: boolean;
   /** The handle a connection by clicks started from: the next click on a handle connects to it. */
   clickConnectStart: {
     nodeId: string;
@@ -206,8 +229,14 @@ export class FlowStore {
     connection: null,
     selectionRect: null,
     paneDragging: false,
+    selectionKeyPressed: false,
+    panActivationKeyPressed: false,
+    nodesSelectionActive: false,
+    ariaLiveMessage: '',
     locked: false,
     portals: { labels: new Map(), viewport: new Map(), toolbar: new Map() },
+    portalTargets: { labels: null, viewport: null, toolbar: null },
+    portalsDirect: false,
     clickConnectStart: null,
     props: {},
   };
@@ -222,7 +251,67 @@ export class FlowStore {
   private initialized = false;
   private dirty = false;
   private selection = '';
-  private animationFrame = 0;
+  /** The move that is being animated: its next frame, and what tells that it is over. */
+  private animation:
+    | { frame: number; finish: (ended: boolean) => void }
+    | undefined;
+  /** What `useOnViewportChange` and `useOnSelectionChange` registered. */
+  readonly viewportListeners = new Set<{
+    onStart?: (viewport: Viewport) => void;
+    onChange?: (viewport: Viewport) => void;
+    onEnd?: (viewport: Viewport) => void;
+  }>();
+  /** What changes go through before they are applied and reported. */
+  readonly nodeChangeMiddleware = new Set<
+    (changes: NodeChange[]) => NodeChange[]
+  >();
+  readonly edgeChangeMiddleware = new Set<
+    (changes: EdgeChange[]) => EdgeChange[]
+  >();
+  readonly selectionListeners = new Set<
+    (selection: { nodes: Node[]; edges: Edge[] }) => void
+  >();
+
+  /** The texts read by screen readers: the defaults, with the ones the flow was given. */
+  get ariaLabels(): AriaLabelConfig {
+    return { ...defaultAriaLabelConfig, ...this.props.ariaLabelConfig };
+  }
+
+  /** Reports what the flow could not do. */
+  error(code: string, message: string) {
+    if (this.props.onError) {
+      this.props.onError(code, message);
+    } else {
+      // oxlint-disable-next-line no-console -- what the flow could not do is told, unless the app takes it with `onError`
+      console.warn(`[hono-xyflow] ${message}`);
+    }
+  }
+
+  /** A move of the view by the user starts, or ends. */
+  moveStart(event: Event | null) {
+    const { viewport } = this.state;
+    this.props.onMoveStart?.(event, viewport);
+    for (const listener of this.viewportListeners) {
+      listener.onStart?.(viewport);
+    }
+  }
+
+  private moveEndTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The end of a move is told once the handlers of the event are done; ends that follow one another closely are told once. */
+  moveEnd(event: Event | null) {
+    const { viewport } = this.state;
+    clearTimeout(this.moveEndTimer);
+    this.moveEndTimer = setTimeout(
+      () => {
+        this.props.onMoveEnd?.(event, viewport);
+        for (const listener of this.viewportListeners) {
+          listener.onEnd?.(viewport);
+        }
+      },
+      this.props.panOnScroll === true ? 150 : 0
+    );
+  }
 
   get = () => this.state;
 
@@ -250,6 +339,28 @@ export class FlowStore {
       listener();
     }
     this.reportSelection();
+  }
+
+  /**
+   * The context `hono/jsx/dom` keeps the namespace of the elements in: inside an `<svg>` every element is an SVG
+   * element. A portal out of an edge sets it back, for its content to be HTML.
+   */
+  namespace: Context<string> | undefined;
+
+  setNamespace(namespace: Context<string>) {
+    this.namespace = namespace;
+    this.set({ portalsDirect: true });
+  }
+
+  setPortalTarget(
+    kind: 'labels' | 'viewport' | 'toolbar',
+    element: HTMLElement | null
+  ) {
+    if (this.state.portalTargets[kind] !== element) {
+      this.set({
+        portalTargets: { ...this.state.portalTargets, [kind]: element },
+      });
+    }
   }
 
   /** Sets or removes the content of one `EdgeLabelRenderer` or `ViewportPortal`. */
@@ -359,7 +470,26 @@ export class FlowStore {
     const lookup = new Map<string, InternalNode>();
     const byId = new Map(nodes.map((node) => [node.id, node]));
     const visiting = new Set<string>();
-    const elevate = this.props.elevateNodesOnSelect ?? true;
+    const nodeOrigin = this.props.nodeOrigin ?? [0, 0];
+    const { nodeExtent } = this.props;
+    const mode = this.props.zIndexMode ?? 'basic';
+    const selectedZ =
+      (this.props.elevateNodesOnSelect ?? true) && mode !== 'manual' ? 1000 : 0;
+    // with 'auto', each node at the root that has children is a level of its own, in the order of the nodes
+    const rootLevels = new Map<string, number>();
+    if (mode === 'auto') {
+      for (const node of nodes) {
+        const parent =
+          node.parentId === undefined ? undefined : byId.get(node.parentId);
+        if (
+          parent &&
+          parent.parentId === undefined &&
+          !rootLevels.has(parent.id)
+        ) {
+          rootLevels.set(parent.id, rootLevels.size + 1);
+        }
+      }
+    }
     const resolve = (node: Node): InternalNode => {
       const done = lookup.get(node.id);
       if (done) {
@@ -386,12 +516,50 @@ export class FlowStore {
         node.height,
         node.initialHeight
       );
-      const x = (parentInternal?.positionAbsolute.x ?? 0) + node.position.x;
-      const y = (parentInternal?.positionAbsolute.y ?? 0) + node.position.y;
-      const z =
-        (node.zIndex ?? 0) +
-        (parentInternal ? parentInternal.z + 1 : 0) +
-        (node.selected === true && elevate ? 1000 : 0);
+      // The position places the origin of the node; what is kept is its top left corner, held inside the extents.
+      const origin = node.origin ?? nodeOrigin;
+      const size = { width, height };
+      let corner = {
+        x: node.position.x - width * origin[0],
+        y: node.position.y - height * origin[1],
+      };
+      if (node.extent !== undefined && node.extent !== 'parent') {
+        corner = clampPosition(corner, node.extent, size);
+      }
+      if (parentInternal) {
+        corner = {
+          x: parentInternal.positionAbsolute.x + corner.x,
+          y: parentInternal.positionAbsolute.y + corner.y,
+        };
+      }
+      if (nodeExtent && (parentInternal || node.extent === undefined)) {
+        corner = clampPosition(corner, nodeExtent, size);
+      }
+      if (
+        node.extent === 'parent' &&
+        parentInternal &&
+        parentInternal.width > 0 &&
+        parentInternal.height > 0
+      ) {
+        const { positionAbsolute: parentPosition } = parentInternal;
+        corner = clampPosition(
+          corner,
+          [
+            [parentPosition.x, parentPosition.y],
+            [
+              parentPosition.x + parentInternal.width,
+              parentPosition.y + parentInternal.height,
+            ],
+          ],
+          size
+        );
+      }
+      const { x, y } = corner;
+      const own = (node.zIndex ?? 0) + (node.selected === true ? selectedZ : 0);
+      // a child is above its parent, whatever its own level
+      const z = parentInternal
+        ? Math.max(parentInternal.z + 1, own)
+        : own + (rootLevels.get(node.id) ?? 0) * 10;
       const handleBounds = measured?.handleBounds;
       const before = previous?.get(node.id);
       // Keep the same object while nothing changed: the node and its edges then do not render again.
@@ -434,24 +602,40 @@ export class FlowStore {
   }
 
   /** Applies changes when the flow keeps the nodes itself, and reports them. */
-  triggerNodeChanges(changes: NodeChange[]) {
+  triggerNodeChanges(given: NodeChange[]) {
+    let changes = given;
+    for (const middleware of this.nodeChangeMiddleware) {
+      changes = middleware(changes);
+    }
     if (changes.length === 0) {
       return;
+    }
+    if (this.props.debug === true) {
+      // oxlint-disable-next-line no-console -- what `debug` asks for
+      console.log('React Flow: queue node changes', changes);
     }
     if (this.props.nodes === undefined) {
       this.commitNodes(applyNodeChanges(changes, this.state.nodes));
     }
-    this.props.onNodesChange?.(changes);
+    this.props.onNodesChange?.(new NodeChangeset(changes));
   }
 
-  triggerEdgeChanges(changes: EdgeChange[]) {
+  triggerEdgeChanges(given: EdgeChange[]) {
+    let changes = given;
+    for (const middleware of this.edgeChangeMiddleware) {
+      changes = middleware(changes);
+    }
     if (changes.length === 0) {
       return;
+    }
+    if (this.props.debug === true) {
+      // oxlint-disable-next-line no-console -- what `debug` asks for
+      console.log('React Flow: queue edge changes', changes);
     }
     if (this.props.edges === undefined) {
       this.set({ edges: applyEdgeChanges(changes, this.state.edges) });
     }
-    this.props.onEdgesChange?.(changes);
+    this.props.onEdgesChange?.(new EdgeChangeset(changes));
   }
 
   setNodes = (payload: Node[] | ((nodes: Node[]) => Node[])) => {
@@ -494,6 +678,9 @@ export class FlowStore {
     if (selection !== this.selection) {
       this.selection = selection;
       onSelectionChange?.({ nodes, edges });
+      for (const listener of this.selectionListeners) {
+        listener({ nodes, edges });
+      }
     }
   }
 
@@ -608,6 +795,88 @@ export class FlowStore {
     }
   };
 
+  /**
+   * The changes that make parents hold these children, each given with the place it takes in the flow: the parent
+   * grows to the right and down, or moves up and left, and then its other children are moved back to where they were.
+   */
+  expandParentChanges(
+    children: { id: string; parentId: string; rect: Rect }[]
+  ): NodeChange[] {
+    const expansions = new Map<string, { rect: Rect; parent: InternalNode }>();
+    for (const child of children) {
+      const parent = this.state.nodeLookup.get(child.parentId);
+      if (!parent) {
+        continue;
+      }
+      const before = expansions.get(child.parentId)?.rect ?? {
+        ...parent.positionAbsolute,
+        width: parent.width,
+        height: parent.height,
+      };
+      const x = Math.min(before.x, child.rect.x);
+      const y = Math.min(before.y, child.rect.y);
+      expansions.set(child.parentId, {
+        parent,
+        rect: {
+          x,
+          y,
+          width:
+            Math.max(before.x + before.width, child.rect.x + child.rect.width) -
+            x,
+          height:
+            Math.max(
+              before.y + before.height,
+              child.rect.y + child.rect.height
+            ) - y,
+        },
+      });
+    }
+    const changes: NodeChange[] = [];
+    const expanding = new Set(children.map((child) => child.id));
+    for (const [parentId, { rect, parent }] of expansions) {
+      const { positionAbsolute, width, height, node } = parent;
+      const left =
+        rect.x < positionAbsolute.x
+          ? Math.round(positionAbsolute.x - rect.x)
+          : 0;
+      const up =
+        rect.y < positionAbsolute.y
+          ? Math.round(positionAbsolute.y - rect.y)
+          : 0;
+      if (left > 0 || up > 0) {
+        changes.push({
+          id: parentId,
+          type: 'position',
+          position: { x: node.position.x - left, y: node.position.y - up },
+        });
+        for (const other of this.state.nodes) {
+          if (other.parentId === parentId && !expanding.has(other.id)) {
+            changes.push({
+              id: other.id,
+              type: 'position',
+              position: {
+                x: other.position.x + left,
+                y: other.position.y + up,
+              },
+            });
+          }
+        }
+      }
+      if (width < rect.width || height < rect.height || left > 0 || up > 0) {
+        changes.push({
+          id: parentId,
+          type: 'dimensions',
+          setAttributes: true,
+          dimensions: {
+            width: Math.max(width, Math.round(rect.width)),
+            height: Math.max(height, Math.round(rect.height)),
+          },
+        });
+      }
+    }
+    return changes;
+  }
+
   private measure() {
     const ids = [...this.pendingMeasures];
     this.pendingMeasures.clear();
@@ -648,7 +917,27 @@ export class FlowStore {
         nodeLookup: this.buildLookup(this.state.nodes, this.state.nodeLookup),
       });
     }
-    this.triggerNodeChanges(changes);
+    // a node that grew past the border of its parent expands it
+    const expanding: { id: string; parentId: string; rect: Rect }[] = [];
+    for (const change of changes) {
+      const internal = this.state.nodeLookup.get(change.id);
+      const parentId = internal?.node.parentId;
+      if (internal?.node.expandParent === true && parentId !== undefined) {
+        expanding.push({
+          id: change.id,
+          parentId,
+          rect: {
+            ...internal.positionAbsolute,
+            width: internal.width,
+            height: internal.height,
+          },
+        });
+      }
+    }
+    this.triggerNodeChanges([
+      ...changes,
+      ...this.expandParentChanges(expanding),
+    ]);
   }
 
   /** Reads the size of the view from the page. */
@@ -665,52 +954,86 @@ export class FlowStore {
   // -------------------------------------------------------------------------
   // Viewport
 
+  /** Stops the animated move, where it is. */
+  private stopAnimation() {
+    const { animation } = this;
+    if (animation) {
+      this.animation = undefined;
+      cancelAnimationFrame(animation.frame);
+      animation.finish(false);
+    }
+  }
+
+  /**
+   * Moves the view. A move a gesture makes (`event`) stays in `translateExtent`; one the app asks for goes where it is told.
+   * Resolves when the move is over: `false` when another one took its place.
+   */
   setViewport = (
     viewport: Viewport,
-    options?: { duration?: number },
-    event: Event | null = null
-  ) => {
+    options?: ViewportHelperOptions,
+    event: Event | null = null,
+    how: { constrain?: boolean; point?: XYPosition } = {}
+  ): Promise<boolean> => {
+    const constrain = how.constrain ?? event !== null;
     const next = {
       x: viewport.x,
       y: viewport.y,
       zoom: clamp(viewport.zoom, this.minZoom, this.maxZoom),
     };
-    if (typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.animationFrame);
-    }
-    if (
-      options?.duration === undefined ||
-      options.duration <= 0 ||
-      typeof requestAnimationFrame === 'undefined'
-    ) {
-      this.applyViewport(next, event);
-      return;
-    }
-    const from = this.state.viewport;
-    const start = performance.now();
-    const duration = options.duration;
-    const step = () => {
-      const t = clamp((performance.now() - start) / duration);
-      const eased = easeInOutCubic(t);
-      this.applyViewport(
-        {
-          x: from.x + (next.x - from.x) * eased,
-          y: from.y + (next.y - from.y) * eased,
-          zoom: from.zoom + (next.zoom - from.zoom) * eased,
-        },
-        event
-      );
-      if (t < 1) {
-        this.animationFrame = requestAnimationFrame(step);
+    this.stopAnimation();
+    const duration = options?.duration ?? 0;
+    if (duration <= 0 || typeof requestAnimationFrame === 'undefined') {
+      this.applyViewport(next, event, constrain);
+      if (event === null) {
+        this.moveEnd(null);
       }
-    };
-    this.animationFrame = requestAnimationFrame(step);
+      return Promise.resolve(true);
+    }
+    const { width, height } = this.state;
+    const between = interpolateViewport(
+      this.state.viewport,
+      next,
+      { width, height },
+      how.point ?? { x: width / 2, y: height / 2 },
+      options?.interpolate === 'linear'
+    );
+    const ease = options?.ease ?? easeInOutCubic;
+    const start = performance.now();
+    return new Promise((resolve) => {
+      const step = () => {
+        const t = clamp((performance.now() - start) / duration);
+        this.applyViewport(t === 1 ? next : between(ease(t)), event, constrain);
+        if (t < 1) {
+          if (this.animation) {
+            this.animation.frame = requestAnimationFrame(step);
+          }
+          return;
+        }
+        this.animation = undefined;
+        this.moveEnd(event);
+        resolve(true);
+      };
+      this.animation = {
+        frame: requestAnimationFrame(step),
+        finish: (ended) => {
+          this.moveEnd(event);
+          resolve(ended);
+        },
+      };
+    });
   };
 
-  private applyViewport(requested: Viewport, event: Event | null) {
+  private applyViewport(
+    requested: Viewport,
+    event: Event | null,
+    constrain: boolean
+  ) {
     const { translateExtent } = this.props;
     const viewport =
-      translateExtent && this.state.width > 0 && this.state.height > 0
+      constrain &&
+      translateExtent &&
+      this.state.width > 0 &&
+      this.state.height > 0
         ? clampViewport(
             requested,
             translateExtent,
@@ -733,32 +1056,37 @@ export class FlowStore {
       this.set({ viewport });
     }
     this.props.onMove?.(event, viewport);
+    for (const listener of this.viewportListeners) {
+      listener.onChange?.(viewport);
+    }
   }
 
   /** Zooms, keeping the point of the view under `point` where it is. */
   zoomAt(
     point: XYPosition,
     zoom: number,
-    options?: { duration?: number },
+    options?: ViewportHelperOptions,
     event: Event | null = null
   ) {
     const { viewport } = this.state;
     const nextZoom = clamp(zoom, this.minZoom, this.maxZoom);
     const ratio = nextZoom / viewport.zoom;
-    this.setViewport(
+    return this.setViewport(
       {
         x: point.x - (point.x - viewport.x) * ratio,
         y: point.y - (point.y - viewport.y) * ratio,
         zoom: nextZoom,
       },
       options,
-      event
+      event,
+      // a zoom stays in the extent, and is seen from the point it keeps
+      { constrain: true, point }
     );
   }
 
-  zoomTo = (zoom: number, options?: { duration?: number }) => {
+  zoomTo = (zoom: number, options?: ViewportHelperOptions) => {
     this.updateSize();
-    this.zoomAt(
+    return this.zoomAt(
       { x: this.state.width / 2, y: this.state.height / 2 },
       zoom,
       options
@@ -767,15 +1095,14 @@ export class FlowStore {
 
   fitBounds = (
     bounds: Rect,
-    options?: {
-      duration?: number;
-      padding?: number;
+    options?: ViewportHelperOptions & {
+      padding?: Padding;
       minZoom?: number;
       maxZoom?: number;
     }
   ) => {
     this.updateSize();
-    this.setViewport(
+    return this.setViewport(
       getViewportForBounds(
         bounds,
         this.state.width,
@@ -788,7 +1115,8 @@ export class FlowStore {
     );
   };
 
-  fitView = (options: FitViewOptions = {}) => {
+  /** Shows the nodes, when there are nodes and the view has a size: `undefined` otherwise. */
+  private fit(options: FitViewOptions) {
     const only = options.nodes
       ? new Set(options.nodes.map((node) => node.id))
       : undefined;
@@ -803,16 +1131,26 @@ export class FlowStore {
       this.state.width === 0 ||
       this.state.height === 0
     ) {
-      return false;
+      return undefined;
     }
-    this.fitBounds(getInternalNodesBounds(nodes), options);
-    return true;
-  };
+    return this.fitBounds(getInternalNodesBounds(nodes), {
+      padding: '5%',
+      ...options,
+    });
+  }
+
+  /** Whether there was something to show. */
+  fitNow(options: FitViewOptions = {}) {
+    return this.fit(options) !== undefined;
+  }
+
+  fitView = (options: FitViewOptions = {}): Promise<boolean> =>
+    this.fit(options) ?? Promise.resolve(this.state.nodes.length === 0);
 
   setCenter = (
     x: number,
     y: number,
-    options?: { duration?: number; zoom?: number }
+    options?: ViewportHelperOptions & { zoom?: number }
   ) => {
     this.updateSize();
     const zoom = clamp(
@@ -820,7 +1158,7 @@ export class FlowStore {
       this.minZoom,
       this.maxZoom
     );
-    this.setViewport(
+    return this.setViewport(
       {
         x: this.state.width / 2 - x * zoom,
         y: this.state.height / 2 - y * zoom,
@@ -856,18 +1194,37 @@ export class FlowStore {
   private update<Item extends { id: string }>(
     items: Item[],
     id: string,
-    update: Partial<Item> | ((item: Item) => Partial<Item>)
+    update: Partial<Item> | ((item: Item) => Partial<Item>),
+    replace = false
   ): Item[] {
-    return items.map((item) =>
-      item.id === id
-        ? { ...item, ...(typeof update === 'function' ? update(item) : update) }
-        : item
+    return items.map((item) => {
+      if (item.id !== id) {
+        return item;
+      }
+      const next = typeof update === 'function' ? update(item) : update;
+      // oxlint-disable-next-line typescript/consistent-type-assertions, typescript/no-unsafe-type-assertion -- with `replace` the caller gives the whole item
+      return replace ? (next as Item) : { ...item, ...next };
+    });
+  }
+
+  private rectOf(nodeOrRect: { id: string } | Rect): Rect | undefined {
+    if (!('id' in nodeOrRect)) {
+      return nodeOrRect;
+    }
+    const internal = this.state.nodeLookup.get(nodeOrRect.id);
+    return (
+      internal && {
+        ...internal.positionAbsolute,
+        width: internal.width,
+        height: internal.height,
+      }
     );
   }
 
   instance: FlowInstance = {
     getNodes: () => this.state.nodes,
     getNode: (id) => this.state.nodeLookup.get(id)?.node,
+    getInternalNode: (id) => this.state.nodeLookup.get(id),
     getEdges: () => this.state.edges,
     getEdge: (id) => this.state.edges.find((edge) => edge.id === id),
     setNodes: this.setNodes,
@@ -884,22 +1241,104 @@ export class FlowStore {
         ...(Array.isArray(edges) ? edges : [edges]),
       ]);
     },
-    updateNode: (id, update) => {
-      this.setNodes((nodes) => this.update(nodes, id, update));
-    },
-    updateNodeData: (id, update) => {
+    updateNode: (id, update, options) => {
       this.setNodes((nodes) =>
-        this.update(nodes, id, (node) => ({
-          data: {
-            ...node.data,
-            ...(typeof update === 'function' ? update(node) : update),
-          },
-        }))
+        this.update(nodes, id, update, options?.replace)
       );
     },
-    updateEdge: (id, update) => {
-      this.setEdges((edges) => this.update(edges, id, update));
+    updateNodeData: (id, update, options) => {
+      this.setNodes((nodes) =>
+        this.update(nodes, id, (node) => {
+          const data = typeof update === 'function' ? update(node) : update;
+          return {
+            data: options?.replace === true ? data : { ...node.data, ...data },
+          };
+        })
+      );
     },
+    changeParent: (nodeId, parentId) => {
+      const child = this.state.nodeLookup.get(nodeId);
+      const parent =
+        parentId === null ? undefined : this.state.nodeLookup.get(parentId);
+      if (!child || parentId === nodeId || (parentId !== null && !parent)) {
+        if (parentId !== nodeId) {
+          this.error(
+            '004',
+            `changeParent: Node "${child ? parentId : nodeId}" does not exist`
+          );
+        }
+        return;
+      }
+      // where the node is on the page stays: its position is counted from the new parent
+      const origin = child.node.origin ?? this.props.nodeOrigin ?? [0, 0];
+      const from = parent?.positionAbsolute ?? { x: 0, y: 0 };
+      this.setNodes((nodes) =>
+        nodes.map((node) => {
+          if (node.id !== nodeId) {
+            return node;
+          }
+          const { parentId: _old, ...rest } = node;
+          return {
+            ...rest,
+            ...(parentId === null ? {} : { parentId }),
+            position: {
+              x: child.positionAbsolute.x + origin[0] * child.width - from.x,
+              y: child.positionAbsolute.y + origin[1] * child.height - from.y,
+            },
+          };
+        })
+      );
+    },
+    updateEdge: (id, update, options) => {
+      this.setEdges((edges) =>
+        this.update(edges, id, update, options?.replace)
+      );
+    },
+    updateEdgeData: (id, update, options) => {
+      this.setEdges((edges) =>
+        this.update(edges, id, (edge) => {
+          const data = typeof update === 'function' ? update(edge) : update;
+          return {
+            data: options?.replace === true ? data : { ...edge.data, ...data },
+          };
+        })
+      );
+    },
+    isNodeIntersecting: (nodeOrRect, area, partially = true) => {
+      const rect = this.rectOf(nodeOrRect);
+      if (!rect) {
+        return false;
+      }
+      const overlap = getOverlappingArea(rect, area);
+      return (
+        (partially && overlap > 0) ||
+        overlap >= area.width * area.height ||
+        overlap >= rect.width * rect.height
+      );
+    },
+    getNodeConnections: ({ nodeId, type, handleId }) =>
+      this.state.edges
+        .filter((edge) => {
+          const asSource =
+            edge.source === nodeId &&
+            (handleId === undefined ||
+              (edge.sourceHandle ?? null) === handleId);
+          const asTarget =
+            edge.target === nodeId &&
+            (handleId === undefined ||
+              (edge.targetHandle ?? null) === handleId);
+          if (type === 'source') {
+            return asSource;
+          }
+          return type === 'target' ? asTarget : asSource || asTarget;
+        })
+        .map((edge) => ({
+          edgeId: edge.id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: edge.sourceHandle ?? null,
+          targetHandle: edge.targetHandle ?? null,
+        })),
     deleteElements: this.deleteElements,
     toObject: () => ({
       nodes: this.state.nodes,
@@ -950,16 +1389,10 @@ export class FlowStore {
       );
     },
     getViewport: () => this.state.viewport,
-    setViewport: (viewport, options) => {
-      this.setViewport(viewport, options);
-    },
+    setViewport: (viewport, options) => this.setViewport(viewport, options),
     getZoom: () => this.state.viewport.zoom,
-    zoomIn: (options) => {
-      this.zoomTo(this.state.viewport.zoom * 1.2, options);
-    },
-    zoomOut: (options) => {
-      this.zoomTo(this.state.viewport.zoom / 1.2, options);
-    },
+    zoomIn: (options) => this.zoomTo(this.state.viewport.zoom * 1.2, options),
+    zoomOut: (options) => this.zoomTo(this.state.viewport.zoom / 1.2, options),
     zoomTo: this.zoomTo,
     fitView: this.fitView,
     fitBounds: this.fitBounds,

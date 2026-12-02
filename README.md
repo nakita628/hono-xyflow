@@ -1,11 +1,11 @@
 # hono-xyflow
 
 Node-based UIs for [Hono](https://hono.dev/): flow charts, diagrams, workflow editors.
-A port of [React Flow](https://reactflow.dev/) (`@xyflow/react`) built on `hono/jsx` — no React, no d3, no extra runtime dependencies.
+Built on `hono/jsx`, with no other runtime dependency.
 
-- 🧩 The API of React Flow: `Handle`, `Background`, `Controls`, `MiniMap`, `Panel`, `useNodesState`, `useReactFlow`, `addEdge`, `getBezierPath`, ...
+- 🧩 Components, hooks and helpers: `Handle`, `Background`, `Controls`, `MiniMap`, `Panel`, `useNodesState`, `useReactFlow`, `addEdge`, `getBezierPath`, ...
 - 🖱️ Pan, zoom, drag, select, connect, reconnect, resize and delete, with the pointer, touch and the keyboard
-- 🎨 The class names and `--xy-*` variables of React Flow, so CSS written for it applies; no stylesheet to import
+- 🎨 Styled with `--xy-*` variables and `.react-flow__*` class names, light and dark; no stylesheet to import
 - 🖥️ Renders on the server with `hono/jsx`, and takes over in the browser with `hono/jsx/dom`
 - 🪶 Zero dependencies: all it needs is `hono`
 
@@ -86,20 +86,23 @@ Set `"jsxImportSource": "hono/jsx"` (or `"hono/jsx/dom"`) in your `tsconfig.json
 
 - **The flow fills its parent**, so the parent needs a height.
 - **There is no stylesheet to import.** The flow renders its own `<style>`.
-- `Flow` is also exported as `ReactFlow`.
 
 What the user can do, out of the box:
 
-|            |                                                                                           |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| Pan        | Drag the background; two fingers on a touch screen                                        |
-| Zoom       | Wheel, pinch, double click                                                                |
-| Move nodes | Drag (the view pans at its border); arrow keys on a focused node (Shift for bigger steps) |
-| Select     | Click; Shift, Ctrl or Cmd adds; Shift and drag draws a box; Escape clears                 |
-| Connect    | Drag from a handle to another one, or click one and then the other                        |
-| Reconnect  | Drag the end of an edge to another handle (with `onReconnect`)                            |
-| Resize     | Drag the sides and corners of a node that has a `NodeResizer`                             |
-| Delete     | Backspace or Delete                                                                       |
+|                |                                                                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pan            | Drag the background, or anything that is not dragged itself; hold Space; two fingers on a touch screen                                                         |
+| Zoom           | Wheel, pinch, double click (Shift to zoom out)                                                                                                                 |
+| Move nodes     | Drag (the view pans at its border); arrow keys on a selected node that has the focus (Shift: 4× steps)                                                         |
+| Select         | Click, or start dragging; Cmd (macOS) or Ctrl adds and takes out; Shift and drag draws a box, and the rectangle it leaves around the nodes drags them together |
+| Keyboard       | Enter or Space selects the focused node or edge, Escape takes it out of the selection                                                                          |
+| Connect        | Drag from a handle to another one, or click one and then the other                                                                                             |
+| Screen readers | Nodes and edges say what the keys do, and a move by the keys is announced                                                                                      |
+| Reconnect      | Drag the end of an edge to another handle (with `onReconnect`)                                                                                                 |
+| Resize         | Drag the sides and corners of a node that has a `NodeResizer`                                                                                                  |
+| Delete         | Backspace                                                                                                                                                      |
+
+The keys are props: `deleteKeyCode`, `selectionKeyCode`, `multiSelectionKeyCode`, `panActivationKeyCode` and `zoomActivationKeyCode` take a key (`'Delete'`), several (`['Backspace', 'Delete']`), a combination (`'Control+d'`), or `null` for none. `useKeyPress('Space')` tells a component of yours whether a key is held.
 
 ## State
 
@@ -114,6 +117,8 @@ const onNodesChange = useCallback(
 ```
 
 `useNodesState` and `useEdgesState` are exactly that, in one line. Changes are moves, selections, removals and measurements; nodes that did not change keep their identity, so only what changed renders again.
+
+The changes are an array with a few methods of its own: `changes.applyTo(nodes)` is the same as `applyNodeChanges(changes, nodes)`, and `changes.getByType('position')` and `changes.getForNode(id)` pick some. `debug` on `Flow` logs them.
 
 To let the flow keep the state itself, pass `defaultNodes` and `defaultEdges` instead, and read or change them through `useReactFlow()`.
 
@@ -133,8 +138,6 @@ type Node = {
   targetPosition?: Position;
   width?: number;
   height?: number;
-  parentId?: string; // positioned inside that node, and moves with it
-  extent?: 'parent'; // cannot be dragged out of its parent
   draggable?: boolean;
   selectable?: boolean;
   connectable?: boolean;
@@ -145,6 +148,10 @@ type Node = {
   style?: CSSProperties;
   className?: string;
   zIndex?: number;
+  parentId?: string; // positioned in that node, and moves with it
+  extent?: 'parent' | CoordinateExtent; // kept inside its parent, or inside these coordinates
+  expandParent?: boolean; // the parent grows when the node is dragged past its border
+  origin?: [number, number]; // the point of the node its position places: [0, 0] its top left (default), [0.5, 0.5] its center
 };
 ```
 
@@ -263,7 +270,13 @@ function ButtonEdge({ id, markerEnd, ...props }: EdgeProps) {
 }
 ```
 
-`getBezierPath`, `getSimpleBezierPath`, `getSmoothStepPath` and `getStraightPath` return `[path, labelX, labelY, offsetX, offsetY]`. `EdgeLabelRenderer` renders HTML over the edges, in flow coordinates.
+`getBezierPath`, `getSimpleBezierPath`, `getSmoothStepPath` and `getStraightPath` return `[path, labelX, labelY, offsetX, offsetY]`. `EdgeLabelRenderer` renders HTML over the edges, in flow coordinates. `EdgeToolbar` is a toolbar at a point of an edge, shown while the edge is selected, that keeps its size when the view zooms:
+
+```tsx
+<EdgeToolbar edgeId={id} x={labelX} y={labelY}>
+  <button onClick={remove}>Delete</button>
+</EdgeToolbar>
+```
 
 ## Connecting
 
@@ -282,7 +295,31 @@ Dragging from a handle draws a line to the pointer; released on another handle, 
 />
 ```
 
-A connection that `isValidConnection` refuses turns the line red and connects nothing. `addEdge` ignores a connection that already exists. Two clicks connect too: one on a handle, one on another (`connectOnClick={false}` turns it off).
+The line starts when the pointer has moved `connectionDragThreshold` pixels (1 by default), so a click on a handle is not a connection. A connection that `isValidConnection` refuses connects nothing; while it is dragged the line has the class `invalid`, and over a handle that takes it, `valid`. `addEdge` ignores a connection that already exists. Two clicks connect too: one on a handle, one on another (`connectOnClick={false}` turns it off), with `onClickConnectStart` and `onClickConnectEnd`.
+
+To draw the line yourself, pass a component; it is rendered in the `<svg>` of the line (`connectionLineContainerStyle` styles that):
+
+```tsx
+function Line({
+  fromX,
+  fromY,
+  toX,
+  toY,
+  connectionStatus,
+}: ConnectionLineComponentProps) {
+  return (
+    <line
+      x1={fromX}
+      y1={fromY}
+      x2={toX}
+      y2={toY}
+      stroke={connectionStatus === 'invalid' ? 'red' : 'black'}
+    />
+  );
+}
+
+<Flow connectionLineComponent={Line} />;
+```
 
 ### Reconnecting
 
@@ -307,7 +344,7 @@ With `onReconnect`, the ends of an edge can be dragged to another handle.
 ```tsx
 <Flow
   fitView
-  fitViewOptions={{ padding: 0.2 }} // show everything at first
+  fitViewOptions={{ padding: '10%' }} // show everything at first; 20 or '20px' is pixels, '5%' (default) a part of the view
   defaultViewport={{ x: 0, y: 0, zoom: 1 }}
   minZoom={0.5}
   maxZoom={2}
@@ -315,20 +352,35 @@ With `onReconnect`, the ends of an edge can be dragged to another handle.
     [-1000, -1000],
     [3000, 2000],
   ]} // the view cannot leave these coordinates
-  panOnDrag
+  panOnDrag // or the mouse buttons that pan: [1, 2] leaves the left one for `selectionOnDrag`
   zoomOnScroll
   zoomOnPinch
   zoomOnDoubleClick // all true by default
   panOnScroll // the wheel pans instead
+  panOnScrollMode="free" // or 'vertical', 'horizontal'
+  panOnScrollSpeed={0.5}
+  preventScrolling // the page does not scroll under the flow (default)
   autoPanOnNodeDrag
   autoPanOnConnect // dragging to the border pans the view (default)
   snapToGrid
   snapGrid={[15, 15]}
+  nodeOrigin={[0.5, 0.5]} // positions place the center of the nodes
+  nodeExtent={[
+    [0, 0],
+    [2000, 2000],
+  ]} // nodes stay inside these coordinates
+  autoPanOnNodeFocus // a node that takes the focus out of view is brought in (default)
+  width={800}
+  height={600} // a fixed size, instead of the size of the parent
   onMove={(event, viewport) => {}}
 />
 ```
 
 To keep the viewport in your own state, pass `viewport` and `onViewportChange`.
+
+An element with the class `nodrag` does not drag its node, one with `nopan` does not pan the view, and one with `nowheel` keeps the wheel for itself: a scrolling list in a node, for example. `noDragClassName`, `noPanClassName` and `noWheelClassName` rename them.
+
+Edges are under the nodes. An edge with a `zIndex` above the one of a node is drawn over it; a selected edge is raised by 1000, like a selected node (`elevateEdgesOnSelect`, `elevateNodesOnSelect`), and an edge of a node inside a parent is at the level of that node. `zIndexMode="manual"` leaves only the `zIndex` you give.
 
 ### Many nodes
 
@@ -346,14 +398,18 @@ The functions to read and change a flow, from any component inside it — or nex
 const flow = useReactFlow()
 
 flow.getNodes(); flow.getNode(id); flow.getEdges()
+flow.getInternalNode(id) // with its size and its position in the flow
 flow.setNodes((nodes) => [...]); flow.addNodes(node); flow.updateNode(id, { hidden: true }); flow.updateNodeData(id, { text })
-flow.setEdges(...); flow.addEdges(edge); flow.updateEdge(id, { animated: true })
+flow.changeParent(id, parentId) // into another parent, or out of any (null), where it is on the page
+flow.setEdges(...); flow.addEdges(edge); flow.updateEdge(id, { animated: true }); flow.updateEdgeData(id, { weight: 2 })
+flow.getNodeConnections({ nodeId: id, type: 'target' })
 await flow.deleteElements({ nodes: [{ id }], edges: [] }) // and the edges of the deleted nodes
-flow.getIntersectingNodes(node)
+flow.getIntersectingNodes(node); flow.isNodeIntersecting(node, area)
 flow.toObject() // { nodes, edges, viewport }: what to save
 
-flow.fitView({ padding: 0.2, duration: 300 }); flow.zoomIn(); flow.zoomOut(); flow.zoomTo(1.5)
+flow.fitView({ padding: '10%', duration: 300 }); flow.zoomIn(); flow.zoomOut(); flow.zoomTo(1.5)
 flow.setViewport({ x, y, zoom }, { duration: 300 }); flow.setCenter(x, y, { zoom: 1 }); flow.fitBounds(rect)
+await flow.fitView({ duration: 300 }) // these return a promise: true once the view is there, false when something else moved it first
 flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) // where to put a dropped node
 ```
 
@@ -364,66 +420,95 @@ flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) // where to pu
 </ReactFlowProvider>
 ```
 
-Other hooks: `useNodes`, `useEdges`, `useViewport`, `useStore(selector)` (render again when the selection changes), `useConnection`, `useNodeId`, `useNodesData`, `useNodeConnections`, `useInternalNode`, `useNodesInitialized`, `useUpdateNodeInternals`.
+A move with a `duration` zooms out, pans and zooms in, so that the way is seen. `interpolate: 'linear'` goes straight, and `ease` sets how it speeds up and slows down (`(t) => t` for a constant speed).
+
+Other hooks: `useNodes`, `useEdges`, `useViewport`, `useStore(selector)` (render again when the selection changes), `useConnection`, `useNodeId`, `useNodesData`, `useNodeConnections`, `useInternalNode`, `useNodesInitialized`, `useUpdateNodeInternals`, `useNode(id)`, `useEdge(id)`, `useInternalNodes`, `useKeyPress`. For one part of the state each: `useNodesStore`, `useEdgesStore`, `useViewportStore`, `useConnectionStore`, `useSelectionStore`, `useOptionsStore`, with `useShallow(selector)` for a selector that returns a new object every time, and `useReactFlowStoreApi()` to read without subscribing.
+
+```tsx
+// called as the view moves, and when the selection changes; keep the functions the same between renders
+useOnViewportChange({ onStart, onChange, onEnd });
+useOnSelectionChange({ onChange: ({ nodes, edges }) => {} });
+
+// every change of the nodes goes through this before it is applied (experimental; there is one for edges)
+experimental_useOnNodesChangeMiddleware(
+  useCallback(
+    (changes) => changes.filter((change) => change.type !== 'remove'),
+    []
+  )
+);
+```
 
 ## Around the flow
 
 Children of `Flow`:
 
 ```tsx
-<Background variant="dots" gap={20} /> {/* 'dots' | 'lines' | 'cross' */}
+<Background variant="dots" gap={20} offset={10} /> {/* 'dots' | 'lines' | 'cross' */}
 <Controls /> {/* zoom in, zoom out, fit, lock */}
-<MiniMap pannable zoomable nodeColor={(node) => (node.selected ? 'tomato' : '#ddd')} />
+<MiniMap
+  pannable
+  zoomable
+  nodeColor={(node) => (node.selected ? 'tomato' : '#ddd')}
+  onNodeClick={(event, node) => flow.fitView({ nodes: [node], duration: 300 })}
+  maskStrokeColor="#555"
+/>
 <Panel position="top-right"><button>Save</button></Panel>
 ```
 
+`MiniMap` draws a node with `nodeComponent` (`MiniMapNode` by default). A small attribution is in the bottom right corner: `attributionPosition` moves it, and `proOptions={{ hideAttribution: true }}` takes it out.
+
 ## Events
 
-`onNodeClick`, `onNodeDoubleClick`, `onNodeContextMenu`, `onNodeMouseEnter`, `onNodeMouseLeave`, `onNodeDragStart`, `onNodeDrag`, `onNodeDragStop`, the same for edges (without the drags), `onPaneClick`, `onPaneContextMenu`, `onConnectStart`, `onConnectEnd`, `onMoveStart`, `onMove`, `onMoveEnd`, `onSelectionChange`, `onNodesDelete`, `onEdgesDelete`, `onDelete`, `onBeforeDelete` (return `false` to refuse), `onInit`.
+`onNodeClick`, `onNodeDoubleClick`, `onNodeContextMenu`, `onNodeMouseEnter`, `onNodeMouseMove`, `onNodeMouseLeave`, `onNodeDragStart`, `onNodeDrag`, `onNodeDragStop`, the same for edges (without the drags), `onPaneClick`, `onPaneContextMenu`, `onPaneMouseEnter`, `onPaneMouseMove`, `onPaneMouseLeave`, `onPaneScroll`, `onSelectionStart`, `onSelectionEnd` (of the selection box), `onSelectionDragStart`, `onSelectionDrag`, `onSelectionDragStop`, `onSelectionContextMenu` (of the rectangle around the selected nodes), `onConnectStart`, `onConnectEnd`, `onClickConnectStart`, `onClickConnectEnd`, `onMoveStart`, `onMove`, `onMoveEnd`, `onSelectionChange`, `onNodesDelete`, `onEdgesDelete`, `onDelete`, `onBeforeDelete` (return `false` to refuse), `onInit`, `onError`.
+
+`onError(code, message)` is told what the flow could not do — a node of a type that is not in `nodeTypes`, for example. Without it the message is a warning in the console.
 
 ## Styling
 
+The colors follow the color scheme of the system. A `dark` or `light` class, or a `data-theme` attribute, on an element above the flow sets it for the page, and `colorMode` for one flow:
+
 ```tsx
-<Flow colorMode="dark" /> {/* 'light' | 'dark' | 'system' */}
+<Flow colorMode="dark" /> {/* 'light' | 'dark' | 'system' (default) */}
 ```
 
-The class names and CSS variables are those of React Flow, so CSS written for it applies: `.react-flow__node`, `.react-flow__edge-path`, `.react-flow__handle`, `--xy-edge-stroke`, `--xy-node-background-color`, `--xy-background-color`, ... Set the variables on `.react-flow`.
+The look is in CSS variables and class names: `--xy-edge-stroke`, `--xy-node-background-color`, `--xy-background-color`, ... and `.react-flow__node`, `.react-flow__edge-path`, `.react-flow__handle`, ... Set the variables on `.react-flow` or on anything above it. `defaultMarkerColor` is the color of the arrows that have none (`null` leaves it to CSS).
+
+The styles of the package are in the cascade layer `components`, so the utilities of Tailwind CSS v4 override them, with nothing to configure:
+
+```tsx
+<Flow
+  class="h-96"
+  nodes={[
+    {
+      id: '1',
+      position: { x: 0, y: 0 },
+      data: { label: 'Hello' },
+      className: 'rounded-lg border-sky-500 bg-sky-50',
+    },
+  ]}
+/>
+```
+
+CSS outside a layer overrides them too. Tailwind CSS v3 does not use cascade layers: its reset removes the borders of the nodes and the background of the buttons.
 
 ## On the server
 
 `Flow` renders to HTML with `hono/jsx`: the nodes at their positions, and the edges. Nothing is measured on the server, so give nodes a `width` and `height` (or `initialWidth` and `initialHeight`) for the edges to start in the right place; in the browser they are measured. With several flows in one page, give each an `id`.
 
-## Differences from React Flow
+## Accessibility
 
-Not included: `EdgeToolbar`, `expandParent`, edges drawn above nodes, key codes other than `deleteKeyCode`, `selectionKeyCode` and `multiSelectionKeyCode`, and the attribution.
+Nodes and edges take the focus with Tab. A hidden text tells a screen reader what the keys do, and a node moved with the arrow keys is announced. `ariaLabelConfig` replaces the texts, those of `Controls` and `MiniMap` included:
 
-Different:
-
-- **`Position`, `MarkerType` and the other constants are objects, not enums**; their values are plain strings, so `position="left"` works as well as `Position.Left`.
-- **`EdgeLabelRenderer` and `ViewportPortal` do not carry context.** Their content is rendered in another place of the flow, so a context provided inside the edge does not reach it; contexts provided above `Flow` do, and so does `useReactFlow`.
-- **Selecting happens on press**, not on release, and Shift, Ctrl and Cmd all add to the selection.
-- **The selection box selects what it contains** (`selectionMode="full"`) by default; `"partial"` selects what it touches.
-- **`zIndex` of edges** orders them among themselves (and `elevateEdgesOnSelect` draws the selected ones last): all edges are in one SVG, under the nodes.
-- Pan and zoom are written for this package, not `d3-zoom`: there is no inertia.
-
-## Implementation notes
-
-- **One set of listeners.** Pointer and keyboard events are handled on the element of the flow, which finds what was pressed from the event target (`helper/interactions.ts`). Nodes and edges carry no handlers, and `wheel` can be registered as non-passive, which a JSX handler cannot.
-- **Edges are drawn from measurements.** After a node renders, its size and the place of its handles are read from the page (and again when it resizes), all nodes of one render together in a microtask, before the browser paints. Until then, and on the server, an edge starts at the middle of the side of the node.
-- **Moving the view renders two elements.** The viewport is a CSS transform on one element; the nodes and the edges are memoized and are not rendered when it changes. Dragging a node renders that node and its edges.
-- **The store is private** and read with selectors; `Flow` takes its props into it while rendering, so the first render, and the server, already have the nodes.
-- **HTML inside the SVG.** A custom edge renders inside the `<svg>` of the edges, where `hono/jsx/dom` creates every element in the SVG namespace, the content of a portal included. `EdgeLabelRenderer` therefore hands its children to the store, and a component in an HTML layer renders them.
-- Subscriptions are layout effects: `useEffect` of `hono/jsx/dom` is deferred to the next frame and can run twice without a cleanup.
-- The paths of the edges follow the geometry of React Flow, so that a flow looks the same in both.
-
-## Development
-
-```sh
-pnpm build            # vp pack: dist/ with type declarations
-pnpm test             # vp test run
-pnpm check            # format, lint and type-check
-pnpm storybook        # the stories, on http://localhost:6006
+```tsx
+<Flow ariaLabelConfig={{ 'controls.zoomIn.ariaLabel': 'Closer' }} />
 ```
+
+`disableKeyboardA11y` turns the keys of nodes and edges off; `nodesFocusable` and `edgesFocusable` take them out of the tab order.
+
+## Good to know
+
+- `Position`, `MarkerType` and the other constants are plain objects of strings: `position="left"` is the same as `Position.Left`.
+- What is inside `EdgeLabelRenderer`, `EdgeToolbar`, `NodeToolbar` and `ViewportPortal` is drawn in another layer of the flow, and keeps the contexts of where it is written.
 
 ## License
 

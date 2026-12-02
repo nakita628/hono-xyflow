@@ -290,10 +290,22 @@ describe('geometry', () => {
       500,
       0.1,
       2,
-      0.25
+      // a number is pixels; a part of the view is a percentage
+      '10%'
     );
     expect(padded.zoom).toBeCloseTo(0.4);
     expect(padded.x).toBeCloseTo(250 - 600 * 0.4);
+    // one side only: the bounds are as large as the other sides allow, against them
+    expect(
+      getViewportForBounds(
+        { x: 0, y: 0, width: 100, height: 100 },
+        500,
+        500,
+        0.1,
+        10,
+        { left: 100 }
+      )
+    ).toStrictEqual({ x: 100, y: 50, zoom: 4 });
     expect(
       getViewportForBounds(
         { x: 0, y: 0, width: 10_000, height: 10_000 },

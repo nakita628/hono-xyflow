@@ -4,7 +4,6 @@ export type {
   FlowInstance as ReactFlowInstance,
   FlowProps,
   FlowProps as ReactFlowProps,
-  ModifierKey,
 } from './types/flow.js';
 
 export { Handle, useNodeId } from './components/nodes.js';
@@ -14,13 +13,15 @@ export {
   BezierEdge,
   EdgeLabelRenderer,
   EdgeText,
+  EdgeToolbar,
   SimpleBezierEdge,
   SmoothStepEdge,
   StepEdge,
   StraightEdge,
   ViewportPortal,
 } from './components/edges.js';
-export type { BaseEdgeProps } from './components/edges.js';
+export type { BaseEdgeProps, EdgeToolbarProps } from './components/edges.js';
+export type { KeyCode, KeyPressOptions } from './helper/keys.js';
 export {
   NodeResizeControl,
   NodeResizer,
@@ -38,22 +39,41 @@ export {
   ControlButton,
   Controls,
   MiniMap,
+  MiniMapNode,
   Panel,
 } from './components/extras.js';
 export type {
   BackgroundProps,
   ControlButtonProps,
   ControlsProps,
+  MiniMapNodeProps,
   MiniMapProps,
   PanelProps,
 } from './components/extras.js';
 
 export {
+  useOnEdgesChangeMiddleware as experimental_useOnEdgesChangeMiddleware,
+  useOnNodesChangeMiddleware as experimental_useOnNodesChangeMiddleware,
   useConnection,
+  useConnectionStore,
+  useEdgesStore,
+  useEqualSelector,
+  useNodesStore,
+  useOptionsStore,
+  useReactFlowStoreApi,
+  useSelectionStore,
+  useShallow,
+  useViewportStore,
   useEdges,
   useEdgesState,
   useInternalNode,
+  useKeyPress,
+  useEdge,
+  useInternalNodes,
+  useNode,
   useNodeConnections,
+  useOnSelectionChange,
+  useOnViewportChange,
   useNodes,
   useNodesData,
   useNodesInitialized,
@@ -64,12 +84,24 @@ export {
   useUpdateNodeInternals,
   useViewport,
 } from './hooks.js';
+export type {
+  ConnectionStore,
+  EdgesStore,
+  NodesStore,
+  SelectionStore,
+  UseOnSelectionChangeOptions,
+  ViewportStore,
+  UseOnViewportChangeOptions,
+} from './hooks.js';
 export type { FlowState } from './helper/store.js';
 
 export {
+  EdgeChangeset,
+  NodeChangeset,
   addEdge,
   applyEdgeChanges,
   applyNodeChanges,
+  getBezierEdgeCenter,
   getBezierPath,
   getConnectedEdges,
   getEdgeCenter,
@@ -91,6 +123,9 @@ export {
   ConnectionLineType,
   ConnectionMode,
   MarkerType,
+  PanOnScrollMode,
+  ResizeControlVariant,
+  defaultAriaLabelConfig,
   Position,
   SelectionMode,
 } from './types/index.js';

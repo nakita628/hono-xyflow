@@ -307,13 +307,18 @@ const Sidebar = () => {
       <button type="button" onClick={addNode}>
         Add a node
       </button>
-      <button type="button" onClick={() => flow.fitView({ duration: 300 })}>
+      <button
+        type="button"
+        onClick={() => {
+          void flow.fitView({ duration: 300 });
+        }}
+      >
         Fit view
       </button>
       <button
         type="button"
         onClick={() => {
-          flow.zoomTo(1, { duration: 300 });
+          void flow.zoomTo(1, { duration: 300 });
         }}
       >
         Zoom to 100%

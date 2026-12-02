@@ -65,6 +65,31 @@ export function getStraightPath({
   ];
 }
 
+/**
+ * The middle of a cubic bezier, at t = 0.5, and how far it is from the source: `[x, y, offsetX, offsetY]`.
+ * For the label of an edge whose path you draw yourself.
+ */
+export const getBezierEdgeCenter = (params: {
+  sourceX: number;
+  sourceY: number;
+  targetX: number;
+  targetY: number;
+  sourceControlX: number;
+  sourceControlY: number;
+  targetControlX: number;
+  targetControlY: number;
+}): [number, number, number, number] =>
+  bezierCenter(
+    params.sourceX,
+    params.sourceY,
+    params.targetX,
+    params.targetY,
+    params.sourceControlX,
+    params.sourceControlY,
+    params.targetControlX,
+    params.targetControlY
+  );
+
 function bezierCenter(
   sourceX: number,
   sourceY: number,
