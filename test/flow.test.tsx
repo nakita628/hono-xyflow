@@ -23,7 +23,7 @@ import {
   NodeToolbar,
   Panel,
   Position,
-  ReactFlowProvider,
+  FlowProvider,
   addEdge,
   getBezierPath,
   experimental_useOnNodesChangeMiddleware,
@@ -38,13 +38,14 @@ import {
   useNodesStore,
   useOnSelectionChange,
   useOnViewportChange,
-  useReactFlow,
-  useReactFlowStoreApi,
+  useFlow,
+  useFlowStoreApi,
   useShallow,
   useStore,
   useViewport,
   useViewportStore,
 } from '../src/index.js';
+import * as exported from '../src/index.js';
 import type {
   Connection,
   ConnectionLineComponentProps,
@@ -55,7 +56,7 @@ import type {
   Node,
   NodeChange,
   NodeProps,
-  ReactFlowInstance,
+  FlowInstance,
 } from '../src/index.js';
 import {
   mount,
@@ -179,7 +180,7 @@ function mountFlow(
   nodes = initialNodes,
   edges = initialEdges
 ) {
-  let initialized: ReactFlowInstance | undefined;
+  let initialized: FlowInstance | undefined;
   const api = {
     nodes,
     edges,
@@ -1015,7 +1016,7 @@ describe('the viewport', () => {
     });
   });
 
-  test('useReactFlow moves the view and converts coordinates', async () => {
+  test('useFlow moves the view and converts coordinates', async () => {
     const { root, api } = mountFlow();
     await ready(root);
     const flow = api.instance;
@@ -1038,12 +1039,21 @@ describe('the viewport', () => {
   });
 });
 
-describe('useReactFlow', () => {
+describe('the names of React Flow', () => {
+  test('are the same functions as the names of this package', () => {
+    expect(exported.ReactFlow).toBe(exported.Flow);
+    expect(exported.ReactFlowProvider).toBe(exported.FlowProvider);
+    expect(exported.useReactFlow).toBe(exported.useFlow);
+    expect(exported.useReactFlowStoreApi).toBe(exported.useFlowStoreApi);
+  });
+});
+
+describe('useFlow', () => {
   test('changes nodes and edges from a component next to the flow', async () => {
-    let flow!: ReactFlowInstance;
+    let flow!: FlowInstance;
     let count = 0;
     function Sidebar() {
-      flow = useReactFlow();
+      flow = useFlow();
       count = useStore((state) => state.nodes.length);
       const { zoom } = useViewport();
       return (
@@ -1056,7 +1066,7 @@ describe('useReactFlow', () => {
       const [nodes, , onNodesChange] = useNodesState(initialNodes);
       const [edges, , onEdgesChange] = useEdgesState(initialEdges);
       return (
-        <ReactFlowProvider>
+        <FlowProvider>
           <Sidebar />
           <Flow
             nodes={nodes}
@@ -1064,7 +1074,7 @@ describe('useReactFlow', () => {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
           />
-        </ReactFlowProvider>
+        </FlowProvider>
       );
     }
     const root = mount(<App />);
@@ -1111,8 +1121,8 @@ describe('useReactFlow', () => {
   });
 
   test('outside a flow the hooks say what is missing', () => {
-    const useZoom = () => useReactFlow().getZoom();
-    expect(useZoom).toThrow(/inside <Flow> or <ReactFlowProvider>/u);
+    const useZoom = () => useFlow().getZoom();
+    expect(useZoom).toThrow(/inside <Flow> or <FlowProvider>/u);
   });
 });
 
@@ -2687,7 +2697,7 @@ describe('as React Flow does it', () => {
         useShallow((state) => ({ ids: state.nodes.length }))
       );
       const zoom = useViewportStore((state) => state.transform[2]);
-      const { viewportStore } = useReactFlowStoreApi();
+      const { viewportStore } = useFlowStoreApi();
       read = () => viewportStore.getState().transform[0];
       return <output>{`${ids} ${zoom}`}</output>;
     }

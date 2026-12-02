@@ -71,9 +71,9 @@ export function useEdgesState<EdgeType extends Edge = Edge>(
  * It does not render the component again when the flow changes; use `useNodes`, `useViewport` or `useStore` for that.
  *
  * @example
- * const { fitView, screenToFlowPosition } = useReactFlow()
+ * const { fitView, screenToFlowPosition } = useFlow()
  */
-export function useReactFlow<
+export function useFlow<
   NodeType extends Node = Node,
   EdgeType extends Edge = Edge,
 >(): FlowInstance<NodeType, EdgeType> {
@@ -545,10 +545,10 @@ type SliceApi<Slice> = {
  * The stores, to read the state in an event handler without subscribing.
  *
  * @example
- * const { nodesStore } = useReactFlowStoreApi()
+ * const { nodesStore } = useFlowStoreApi()
  * const nodes = nodesStore.getState().nodes
  */
-export function useReactFlowStoreApi() {
+export function useFlowStoreApi() {
   const store = useFlowStore();
   return useMemo(() => {
     const api = <Slice>(

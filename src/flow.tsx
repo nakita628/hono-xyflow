@@ -363,16 +363,16 @@ export function Flow<
 }
 
 /**
- * Makes the flow reachable from components next to it: a sidebar that calls `useReactFlow()`, for example.
+ * Makes the flow reachable from components next to it: a sidebar that calls `useFlow()`, for example.
  * Inside `Flow` itself no provider is needed.
  *
  * @example
- * <ReactFlowProvider>
+ * <FlowProvider>
  *   <Sidebar />
  *   <Flow nodes={nodes} edges={edges} />
- * </ReactFlowProvider>
+ * </FlowProvider>
  */
-export function ReactFlowProvider({ children }: { children?: Child }) {
+export function FlowProvider({ children }: { children?: Child }) {
   const store = useMemo(createFlowStore, []);
   return (
     <StoreContext.Provider value={store}>{children}</StoreContext.Provider>

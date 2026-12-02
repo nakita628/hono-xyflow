@@ -605,7 +605,7 @@ export function getInternalNodesBounds(nodes: Iterable<InternalNode>): Rect {
 }
 
 /**
- * The rectangle around nodes. It reads `position` as it is, so for nodes with a parent use `useReactFlow().getNodesBounds`.
+ * The rectangle around nodes. It reads `position` as it is, so for nodes with a parent use `useFlow().getNodesBounds`.
  */
 export function getNodesBounds(nodes: Node[]): Rect {
   let bounds: Rect | undefined;

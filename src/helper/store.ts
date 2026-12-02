@@ -1189,7 +1189,7 @@ export class FlowStore {
   };
 
   // -------------------------------------------------------------------------
-  // The object of useReactFlow
+  // The object of useFlow
 
   private update<Item extends { id: string }>(
     items: Item[],
@@ -1403,7 +1403,7 @@ export class FlowStore {
   };
 
   constructor() {
-    // a getter, so that the object of `useReactFlow` stays one object and still tells the truth
+    // a getter, so that the object of `useFlow` stays one object and still tells the truth
     Object.defineProperty(this.instance, 'viewportInitialized', {
       get: () => this.domNode !== null,
       enumerable: true,
@@ -1425,7 +1425,7 @@ export function useFlowStore(): FlowStore {
   const store = useContext(StoreContext);
   if (!store) {
     throw new Error(
-      '[hono-xyflow] This component or hook has to be inside <Flow> or <ReactFlowProvider>.'
+      '[hono-xyflow] This component or hook has to be inside <Flow> or <FlowProvider>.'
     );
   }
   return store;
