@@ -976,18 +976,21 @@ const probeStyle = { display: 'none' };
  */
 export const NamespaceProbe = memo(() => {
   const store = useFlowStore();
-  const probe = useMemo(
-    () => (
-      <svg class="react-flow__probe" aria-hidden="true" style={probeStyle} />
-    ),
-    []
+  // A new element on every render: `hono/jsx/dom` keeps its own state in the element objects it renders,
+  // and the same object returned again stops every component above this one from rendering again.
+  const probe = (
+    <svg class="react-flow__probe" aria-hidden="true" style={probeStyle} />
   );
+  // after a render, the element of that render carries the provider
   useLayoutEffect(() => {
+    if (store.namespace) {
+      return;
+    }
     const namespace = namespaceOf(probe);
     if (namespace) {
       store.setNamespace(namespace);
     }
-  }, [store, probe]);
+  });
   return probe;
 });
 
