@@ -3,12 +3,7 @@
   "version": "0.2.0",
   "description": "Node-based UIs for Hono: flow charts, diagrams and workflow editors, built on hono/jsx with no other dependency.",
   "keywords": [
-    "diagram",
-    "flow",
     "hono",
-    "jsx",
-    "nodes",
-    "react-flow",
     "xyflow"
   ],
   "homepage": "https://nakita628.github.io/hono-xyflow/",
@@ -46,6 +41,8 @@
     "build-storybook": "storybook build"
   },
   "devDependencies": {
+    "@storybook/addon-a11y": "^10.6.10",
+    "@storybook/addon-docs": "^10.6.10",
     "@storybook/html-vite": "^10.6.10",
     "happy-dom": "^21.0.4",
     "hono": "^4.13.23",

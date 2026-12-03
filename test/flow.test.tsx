@@ -1222,6 +1222,39 @@ describe('the extras', () => {
 });
 
 describe('with state of your own', () => {
+  test('a component around the flow renders again when its state changes', async () => {
+    function App() {
+      const [count, setCount] = useState(0);
+      return (
+        <div>
+          <span class="count">{count}</span>
+          <Flow nodes={initialNodes} edges={initialEdges}>
+            <Panel>
+              <button
+                type="button"
+                onClick={() => {
+                  setCount((current) => current + 1);
+                }}
+              >
+                more
+              </button>
+            </Panel>
+          </Flow>
+        </div>
+      );
+    }
+    const root = mount(<App />);
+    await ready(root);
+    query(root, 'button').click();
+    await waitFor(() => {
+      expect(query(root, '.count').textContent).toBe('1');
+    });
+    query(root, 'button').click();
+    await waitFor(() => {
+      expect(query(root, '.count').textContent).toBe('2');
+    });
+  });
+
   test('nodes can be replaced from outside', async () => {
     let setNodes!: (nodes: Node[]) => void;
     function App() {

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/html-vite';
 import { useCallback, useState } from 'hono/jsx';
-import { fn } from 'storybook/test';
+import { expect, fn, waitFor } from 'storybook/test';
 import {
   Background,
   ConnectionMode,
@@ -162,6 +162,22 @@ export const Events: StoryObj<Events> = {
     onDelete: fn(),
   },
   render: (args) => mount(<EventsFlow {...args} />),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByText('Fetch'));
+    await waitFor(() =>
+      expect(args.onNodeClick).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ id: 'fetch' })
+      )
+    );
+    await waitFor(() =>
+      expect(args.onSelectionChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          nodes: [expect.objectContaining({ id: 'fetch' })],
+        })
+      )
+    );
+  },
 };
 
 const paletteTypes = ['input', 'default', 'output'] as const;
@@ -316,6 +332,10 @@ export const Selection: StoryObj = {
         <SelectionPanel />
       </Flow>
     ),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByText('Parse'));
+    await expect(await canvas.findByText('node parse')).toBeInTheDocument();
+  },
 };
 
 const zoneNodes: Node[] = [
