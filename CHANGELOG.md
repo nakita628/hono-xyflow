@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/nakita628/hono-xyflow/compare/v0.2.0...v0.3.0) (2026-12-03)
+
+
+### Features
+
+* **hooks:** add useFlow and FlowProvider, fix updates around the flow, grow the Storybook ([00edddc](https://github.com/nakita628/hono-xyflow/commit/00edddcbecbe644a2e915d4f09f51af8e8dd425e))
+
+
+### Bug Fixes
+
+* **flow:** let a component around the flow render again ([db15896](https://github.com/nakita628/hono-xyflow/commit/db15896688fe64c099490e05a44c40d18683d3c7))
+
 ## [0.2.0](https://github.com/nakita628/hono-xyflow/compare/v0.1.0...v0.2.0) (2026-12-02)
 
 
