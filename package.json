@@ -3,12 +3,7 @@
   "version": "0.1.0",
   "description": "Node-based UIs for Hono: flow charts, diagrams and workflow editors, built on hono/jsx with no other dependency.",
   "keywords": [
-    "diagram",
-    "flow",
     "hono",
-    "jsx",
-    "nodes",
-    "react-flow",
     "xyflow"
   ],
   "homepage": "https://nakita628.github.io/hono-xyflow/",
