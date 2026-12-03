@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/nakita628/hono-xyflow/compare/v0.1.0...v0.2.0) (2026-12-02)
+
+
+### Features
+
+* **hooks:** add useFlow, FlowProvider and useFlowStoreApi ([0093f2b](https://github.com/nakita628/hono-xyflow/commit/0093f2be8db359ca41f36d32bbe5a68293550cc7))
+* **storybook:** cover every feature, with useFlow and FlowProvider ([96d3d91](https://github.com/nakita628/hono-xyflow/commit/96d3d91c0cd8a47d7897103bdc21f54399047ea3))
+
 ## [0.1.0](https://github.com/nakita628/hono-xyflow/compare/v0.0.1...v0.1.0) (2026-12-02)
 
 
