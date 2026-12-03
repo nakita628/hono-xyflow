@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/html-vite';
 import { useState } from 'hono/jsx';
+import { expect, waitFor } from 'storybook/test';
 import {
   Background,
   BackgroundVariant,
@@ -85,6 +86,17 @@ const PlaygroundFlow = (args: Args) => {
  */
 export const Playground: Story = {
   render: (args) => mount(<PlaygroundFlow {...args} />),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText('Start')).toBeInTheDocument();
+    await waitFor(() => {
+      void expect(
+        canvasElement.querySelectorAll('.react-flow__node')
+      ).toHaveLength(4);
+      void expect(
+        canvasElement.querySelectorAll('.react-flow__edge')
+      ).toHaveLength(4);
+    });
+  },
 };
 
 const subFlowNodes: Node[] = [
@@ -214,6 +226,10 @@ export const Provider: Story = {
         </div>
       </FlowProvider>
     ),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByText('Add a node'));
+    await expect(await canvas.findByText('Added 1')).toBeInTheDocument();
+  },
 };
 
 const side = 40;

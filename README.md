@@ -9,7 +9,7 @@ Built on `hono/jsx`, with no other runtime dependency.
 - 🖥️ Renders on the server with `hono/jsx`, and takes over in the browser with `hono/jsx/dom`
 - 🪶 Zero dependencies: all it needs is `hono`
 
-**[Storybook](https://nakita628.github.io/hono-xyflow/)** — every feature below, live: the flow and its options, nodes (built-in, custom, resizable, computed), edges (types, markers, toolbars, connecting), interaction (events, drag and drop, selection), the viewport, and styling.
+**[Storybook](https://nakita628.github.io/hono-xyflow/)** — every feature below, live: the flow and its options, nodes (built-in, custom, resizable, computed), edges (types, markers, toolbars, connecting), interaction (events, drag and drop, selection), the viewport, styling, components (custom controls, mini map nodes, viewport annotations), hooks, and whole examples (undo and redo, a context menu, adding a node on drop).
 
 ## Installation
 

@@ -1,0 +1,101 @@
+import { Canvas, Meta } from '@storybook/addon-docs/blocks';
+import * as FlowStories from './Flow.stories';
+
+<Meta title="Introduction" />
+
+# hono-xyflow
+
+Node-based UIs for [Hono](https://hono.dev/): flow charts, diagrams and
+workflow editors. Built on `hono/jsx`, with no other runtime dependency.
+
+Every story here is a flow you can use: drag the nodes, drag from a handle to
+connect, pan the background, zoom with the wheel. The **Controls** panel
+changes a story's props, **Actions** logs the events it calls,
+**Interactions** replays the steps a story checks, and **Accessibility** shows
+what the axe checks find.
+
+<Canvas of={FlowStories.Playground} />
+
+## Installation
+
+```sh
+pnpm add hono-xyflow hono
+```
+
+Set `"jsxImportSource": "hono/jsx"` in your `tsconfig.json`. A flow is
+interactive, so it runs in the browser, as a
+[client component](https://hono.dev/docs/guides/jsx-dom).
+
+## The smallest flow
+
+```tsx
+import { render } from 'hono/jsx/dom';
+import {
+  Background,
+  Controls,
+  Flow,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+} from 'hono-xyflow';
+import type { Edge, Node } from 'hono-xyflow';
+
+const initialNodes: Node[] = [
+  {
+    id: '1',
+    type: 'input',
+    position: { x: 0, y: 0 },
+    data: { label: 'Start' },
+  },
+  { id: '2', position: { x: 0, y: 100 }, data: { label: 'End' } },
+];
+const initialEdges: Edge[] = [{ id: '1-2', source: '1', target: '2' }];
+
+const App = () => {
+  const [nodes, , onNodesChange] = useNodesState(initialNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  return (
+    // the flow fills its parent: the parent needs a height
+    <div style={{ height: '500px' }}>
+      <Flow
+        nodes={nodes}
+        edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={(connection) => {
+          setEdges((current) => addEdge(connection, current));
+        }}
+        fitView
+      >
+        <Background />
+        <Controls />
+      </Flow>
+    </div>
+  );
+};
+
+render(<App />, document.getElementById('root')!);
+```
+
+There is no stylesheet to import: the flow renders its own `<style>`.
+
+## What is where
+
+- **[Flow](?path=/docs/flow--docs)**: The options of a flow, sub flows, `FlowProvider` with `useFlow`, 1,600 nodes
+- **[Nodes](?path=/docs/nodes--docs)**: Built-in and custom nodes, handles, drag handles, `NodeResizer`, `NodeToolbar`, data between nodes
+- **[Edges](?path=/docs/edges--docs)**: The edge types, markers, `EdgeToolbar`, connection lines, validation and reconnecting
+- **[Interaction](?path=/docs/interaction--docs)**: The pointer and keyboard options, events, drag and drop, deleting, selection, intersections
+- **[Viewport](?path=/docs/viewport--docs)**: Moving the view, bounds, a controlled viewport, saving and restoring
+- **[Styling](?path=/docs/styling--docs)**: `--xy-*` variables, color modes, class names, aria labels
+- **[Components](?path=/docs/components--docs)**: `ControlButton`, mini map nodes, `ViewportPortal`, edges built from `EdgeText` and the built-in edges
+- **[Hooks](?path=/docs/hooks--docs)**: Reading the state, `useKeyPress`, `useConnection`, `useUpdateNodeInternals`
+- **[Examples](?path=/docs/examples--docs)**: Whole features: highlighting a path, undo and redo, a context menu, adding a node on drop, changes
+
+## State, in one paragraph
+
+A flow is controlled, like an input: it reports what the user did as
+**changes** (`onNodesChange`, `onEdgesChange`) and you apply them, with
+`useNodesState` and `useEdgesState` or with `applyNodeChanges` and
+`applyEdgeChanges` on a state of your own. To let the flow keep them itself,
+pass `defaultNodes` and `defaultEdges` instead, and change them through
+`useFlow()`.
